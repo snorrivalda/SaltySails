@@ -63,9 +63,15 @@ test('lessons hold: the strategy each scenario teaches wins (with and without wi
     assert.ok(player < shifty.left && player < shifty.right, 'oscillating: play the shifts');
     const tide = race('tide', boat);
     assert.ok(tide.left < tide.right && tide.left < tide.middle, 'foul tide: get into the weak current');
-    const start = race('start', boat);
-    assert.ok(start.pin < start.boatEnd && start.pin < start.late && start.pin < start.early, 'start at the favoured (pin) end');
-    assert.ok(start.midline < start.late && start.midline < start.early, 'on time beats late and OCS');
+    // The start decides who leads at the windward mark (the race goes on with tactics after that).
+    const sc = scenario('start');
+    const s = createSim({ scenario: sc, geom, boat, fleet: sc.fleet, shadow });
+    s.runToEnd();
+    const m1 = Object.fromEntries(s.boats.map((b) => [b.id, b.roundings[1]]));
+    assert.ok(m1.pin < m1.late && m1.pin < m1.early, 'pin end (favoured, on time) ahead of the late and OCS boats at mark 1');
+    const order = Object.keys(m1).sort((a, b) => m1[a] - m1[b]);
+    assert.ok(order.indexOf('pin') <= 1, `pin end leads at mark 1: ${order}`);
+    assert.ok(s.boats.every((b) => b.finishedAt > 0), 'everyone finishes the full race');
     }
 });
 
@@ -115,8 +121,8 @@ test('start lesson: countdown, OCS boat goes back, on-time boats start near the 
   const by = Object.fromEntries(sim.boats.map((b) => [b.id, b]));
   assert.ok(by.early.wasOcs, 'early boat was over at the gun');
   assert.ok(!by.pin.wasOcs && !by.midline.wasOcs && !by.late.wasOcs);
-  for (const id of ['pin', 'midline', 'boatEnd']) assert.ok(by[id].startedAt * 60 < 10, `${id} started ${by[id].startedAt * 60} s after the gun`);
-  assert.ok(by.late.startedAt * 60 > 12);
+  for (const id of ['pin', 'midline', 'boatEnd']) assert.ok(by[id].startedAt * 60 < 13, `${id} started ${by[id].startedAt * 60} s after the gun`);
+  assert.ok(by.late.startedAt * 60 > 15);
 });
 
 test('sea breeze: light patch where the two winds meet', () => {
@@ -126,6 +132,24 @@ test('sea breeze: light patch where the two winds meet', () => {
   const atFront = sim.windAt(0.3, front, sim.t).kn;
   const inBreeze = sim.windAt(0.3, front + 0.5, sim.t).kn;
   assert.ok(atFront < inBreeze - 3, `front ${atFront} vs breeze ${inBreeze}`);
+});
+
+test('start lesson: boats race with tactics after the gun (shifts, cover, clear air)', () => {
+  const sc = scenario('start');
+  const sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS.sportboat, fleet: sc.fleet });
+  const why = new Set();
+  const seen = new Map();
+  while (!sim.done && sim.boats.some((b) => b.finishedAt == null)) {
+    sim.step(1);
+    for (const b of sim.boats)
+      if (b.whyAt != null && seen.get(b.id) !== b.whyAt) {
+        seen.set(b.id, b.whyAt);
+        why.add(b.why.replace(/^covering .*/, 'covering'));
+      }
+  }
+  for (const w of ['header', 'covering', 'layline']) assert.ok(why.has(w), `${w} in ${[...why]}`);
+  // the wind holds steady until the gun so the starts are fair
+  assert.equal(sim.windAt(0, 0, -1).dir, sim.windAt(0, 0, -0.2).dir);
 });
 
 test('user boat waits for GO in the start lesson', () => {

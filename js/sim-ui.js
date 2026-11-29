@@ -315,11 +315,12 @@ export function initSim({ map, store, toast, race }) {
     const rank = sim.ranking();
     const startLesson = !!sim.scenario.prestartMin;
     const startCell = (b) => (b.wasOcs && b.startedAt == null ? 'OCS' : b.startedAt == null ? '—' : `+${clock(b.startedAt)}${b.wasOcs ? ' OCS' : ''}`);
-    $('sim-board').innerHTML = `<table class="rc-tbl sim-tbl"><thead><tr><th></th><th>Boat</th><th>Next</th><th>m</th><th>kn</th>${startLesson ? '<th>Start</th>' : ''}<th>Tacks</th></tr></thead><tbody>${rank
+    $('sim-board').innerHTML = `<table class="rc-tbl sim-tbl"><thead><tr><th></th><th>Boat</th><th>Next</th><th>m</th><th>kn</th>${startLesson ? '<th>Start</th>' : ''}<th>Tacks</th><th>Last move</th></tr></thead><tbody>${rank
       .map(
         (b, i) => `<tr${b.strategy === 'user' ? ' class="sim-me"' : ''}><td>${i + 1}</td><td><span class="sim-dot" style="background:${b.color}">${esc(b.short)}</span> ${esc(b.label)}${b.shadowLoss > 0.08 && b.finishedAt == null ? ' <span title="In another boat\'s wind shadow">💨</span>' : ''}</td>
         <td>${b.finishedAt != null ? `🏁 ${clock(b.finishedAt)}` : esc(nextName(b))}</td><td>${b.finishedAt != null ? '' : Math.round(b.dist * 1852)}</td>
-        <td>${b.finishedAt != null ? '' : (b.sog ?? 0).toFixed(1)}</td>${startLesson ? `<td>${startCell(b)}</td>` : ''}<td>${b.tacks}</td></tr>`,
+        <td>${b.finishedAt != null ? '' : (b.sog ?? 0).toFixed(1)}</td>${startLesson ? `<td>${startCell(b)}</td>` : ''}<td>${b.tacks}</td>
+        <td class="sim-why">${b.finishedAt == null && b.why && sim.t - b.whyAt < 3 ? `tacked: ${esc(b.why)}` : ''}</td></tr>`,
       )
       .join('')}</tbody></table>`;
 
@@ -370,7 +371,19 @@ export function initSim({ map, store, toast, race }) {
       const last = done[done.length - 1];
       const gap = first && last && first !== last ? Math.round((last.finishedAt - first.finishedAt) * 60) : 0;
       $('sim-debrief').innerHTML = `<h3>Debrief</h3>
-        ${first ? `<p><b style="color:${first.color}">${esc(first.label)}</b> ${first.strategy === 'user' ? (startLesson ? 'were first to the windward mark' : 'won') : startLesson ? 'was first to the windward mark' : 'won'}${gap ? `, ${Math.floor(gap / 60)} min ${gap % 60} s ahead of the last boat` : ''}. ${esc(first.tip)}</p>` : ''}
+        ${(() => {
+          if (!first) return '';
+          const verb = (b, you, other) => (b.strategy === 'user' ? you : other);
+          const name = (b) => `<b style="color:${b.color}">${esc(b.label)}</b>`;
+          if (startLesson) {
+            // Who led at the windward mark (the start), and who won the race (start + tactics).
+            const atMark = sim.boats.filter((b) => b.roundings[1] != null).sort((a, b) => a.roundings[1] - b.roundings[1]);
+            const m1 = atMark[0];
+            return `${m1 ? `<p>${name(m1)} ${verb(m1, 'were', 'was')} first to the windward mark. ${esc(m1.tip)}</p>` : ''}
+              <p>${name(first)} ${verb(first, 'won', 'won')} the race${gap ? `, ${Math.floor(gap / 60)} min ${gap % 60} s ahead of the last boat` : ''}${m1 && m1 !== first ? ' — the start gave a lead, but tactics on the course changed the order' : ''}.</p>`;
+          }
+          return `<p>${name(first)} won${gap ? `, ${Math.floor(gap / 60)} min ${gap % 60} s ahead of the last boat` : ''}. ${esc(first.tip)}</p>`;
+        })()}
         <p>${esc(sim.scenario.lesson)}</p>
         <p class="muted small">Press Reset to sail it again — the wind does exactly the same, so you can try a different plan.</p>`;
     }

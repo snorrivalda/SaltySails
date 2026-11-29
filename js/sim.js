@@ -179,14 +179,13 @@ export const SCENARIOS = [
   {
     id: 'start',
     title: 'The start: line bias and timing',
-    intro: 'The wind has backed 10° since the line was laid, so the pin (left) end is closer to the wind and to the first mark. The race starts with 1½ minutes to go. Each boat waits below the line, then sheets in and goes.',
-    watch: 'Who is first to the windward mark? Compare the pin end and the committee-boat end, and the boat that was late. What happens to the boat that was over early? Sailing yourself: press GO when the time to the line equals the time left.',
-    lesson: 'Start at the favoured end — here the pin, because the wind backed. Cross the line at full speed exactly at the gun: know your time to the line and burn the extra time below it. A late start leaves you in the bad air of the boats ahead; an early start (OCS) means going back and starting last.',
+    intro: 'The wind has backed 10° since the line was laid, so the pin (left) end is closer to the wind and to the first mark. The race starts with 1½ minutes to go. Each boat waits below the line, then sheets in and goes. After the gun the wind starts to swing and the boats race with tactics: playing the shifts, tacking for clear air and covering the boats behind.',
+    watch: 'Who is first to the windward mark? Compare the pin end and the committee-boat end, and the boat that was late. What happens to the boat that was over early? Then watch the "Last move" column: why does each boat tack? Sailing yourself: press GO when the time to the line equals the time left.',
+    lesson: 'Start at the favoured end — here the pin, because the wind backed. Cross the line at full speed exactly at the gun: know your time to the line and burn the extra time below it. A late start leaves you in the bad air of the boats ahead; an early start (OCS) means going back and starting last. After the start: tack on the headers, keep your air clear, and once you are ahead, cover the boats behind — stay on the same tack, between them and the mark.',
     seed: 18,
     prestartMin: 1.5,
-    finishAfterLeg: 2,
     fleet: ['pin', 'boatEnd', 'midline', 'late', 'early'],
-    wind: { kn: 10, dir: -10, osc: { amp: 2, period: 8 } },
+    wind: { kn: 10, dir: -10, osc: { amp: 7, period: 6, phase: 2 } },
   },
   {
     id: 'custom',
@@ -212,6 +211,7 @@ const TACK_SEC = 8; // manoeuvre time; speed drops during it
 const ACCEL_MIN = 0.16; // ~10 s lost getting up to speed from a standstill
 const MIN_TACK_MIN = 0.75; // AI won't tack more often than this (except at the layline)
 const CLEAR_AIR_MIN = 2; // tack away from bad air at most this often
+const COVER_NM = 0.12; // cover boats this close behind
 const MAX_MIN = 180;
 
 /**
@@ -255,7 +255,11 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     const w = sc.wind;
     const s = clamp(v / W, -1.5, 1.5);
     let dir = (w.dir || 0) + (w.side?.deg || 0) * s;
-    if (w.osc?.amp) dir += w.osc.amp * Math.sin((2 * Math.PI * t) / w.osc.period + (w.osc.phase || 0));
+    if (w.osc?.amp) {
+      // In the start lesson the wind holds steady until the gun, then starts to swing.
+      const ramp = sc.prestartMin ? smooth(t / 1.5) : 1;
+      dir += ramp * w.osc.amp * Math.sin((2 * Math.PI * t) / w.osc.period + (w.osc.phase || 0));
+    }
     if (w.trendDeg) dir += w.trendDeg * clamp(t / (w.trendMin || 40), 0, 1);
     let kn = w.kn + (w.side?.kn || 0) * s;
     for (const p0 of puffs) {
@@ -493,43 +497,73 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     return { cog: deg(Math.atan2(y, x)), sog: Math.hypot(x, y), du: x, dv: y };
   }
 
-  function doTack(b) {
+  function doTack(b, why = '') {
+    b.why = why;
+    b.whyAt = sim.t;
     b.tack = -b.tack;
     b.lastTackAt = sim.t;
     b.maneuverUntil = sim.t + TACK_SEC / 60;
     b.tacks += 1;
   }
 
-  /** Which tack the boat's strategy wants, given what it can see. */
+  /**
+   * Which tack the boat's strategy wants, given what it can see, and why
+   * (shown to the class as the reason for the boat's last tack).
+   */
   function decide(b, ctx) {
     const { up, A, brg, w, cur, spd, tgt } = ctx;
     const score = (tk) => Math.abs(angleDiff(cogOf(w.dir + tk * A, spd, cur).cog, brg));
-    const shifts = () => (score(-b.tack) + 5 < score(b.tack) ? -b.tack : b.tack);
-    // Start lesson: after the gun every boat sails the same simple plan (starboard
-    // to the layline), so the start alone decides who is ahead.
-    if (b.plan && b.strategy !== 'user') return -1;
+    const shifts = () => (score(-b.tack) + 5 < score(b.tack) ? [-b.tack, up ? 'header' : 'shift'] : [b.tack, '']);
+    // Start lesson: after the gun the boats race like a tactician would.
+    if (b.plan && b.strategy !== 'user') return tactician(b, up, tgt, shifts);
     switch (b.strategy) {
       case 'left':
-        return -1;
+        return [-1, 'going left'];
       case 'right':
-        return 1;
+        return [1, 'going right'];
       case 'middle': {
         const off = b.v - tgt.v;
-        if (off > 0.3 * W) return -1;
-        if (off < -0.3 * W) return 1;
+        if (off > 0.3 * W) return [-1, 'back to the middle'];
+        if (off < -0.3 * W) return [1, 'back to the middle'];
         return shifts();
       }
       case 'pressure': {
         const ahead = up ? 0.15 : -0.15;
         const L = windAt(b.u + ahead, b.v - 0.3, sim.t).kn;
         const R = windAt(b.u + ahead, b.v + 0.3, sim.t).kn;
-        if (R - L > 1) return 1;
-        if (L - R > 1) return -1;
+        if (R - L > 1) return [1, 'more wind right'];
+        if (L - R > 1) return [-1, 'more wind left'];
         return shifts();
       }
       default:
         return shifts();
     }
+  }
+
+  /**
+   * Race tactics: keep out of the corners, cover the nearest boat behind once
+   * ahead (same tack, between it and the mark), otherwise play the shifts.
+   * (Laylines and clear air are handled before this is asked.)
+   */
+  function tactician(b, up, tgt, shifts) {
+    const off = b.v - tgt.v;
+    if (Math.abs(off) > 0.45 * W && Math.sign(off) === b.tack) return [-b.tack, 'out of the corner'];
+    if (up) {
+      const rival = sim.boats
+        .filter(
+          (o) =>
+            o !== b &&
+            o.finishedAt == null &&
+            o.leg === b.leg &&
+            o.mode === 'up' &&
+            o.dist > b.dist &&
+            o.dist - b.dist < COVER_NM &&
+            Math.abs(o.v - b.v) < 0.25,
+        )
+        .sort((x, y) => x.dist - y.dist)[0];
+      if (rival && rival.tack !== b.tack) return [rival.tack, `covering ${rival.label}`];
+    }
+    return shifts();
   }
 
   /** Minutes to reach the boat's spot on the line from a standstill, sailing close-hauled. */
@@ -610,16 +644,17 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
         const fetches = (tk) => tk * angleDiff(brg, cogOf(w.dir + tk * A, spdEst, cur).cog) * sgn >= 0;
         const ready = t >= b.maneuverUntil;
         if (b.strategy === 'user' && !rounding) {
-          if (b.pendingTack && ready) doTack(b);
+          if (b.pendingTack && ready) doTack(b, 'you');
         } else if (!fetches(b.tack)) {
           const layline = fetches(-b.tack);
           let want;
-          if (layline || rounding) want = -b.tack;
-          else if (Math.abs(b.v) > 1.7 * W && Math.sign(b.v) === b.tack) want = -b.tack; // edge of the area
-          else if (up && b.shadowLoss > 0.12 && t - b.lastTackAt > CLEAR_AIR_MIN) want = -b.tack; // tack for clear air
-          else want = decide(b, { up, A, brg, w, cur, spd: spdEst, tgt });
-          const clearAir = want !== b.tack && b.shadowLoss > 0.12;
-          if (want !== b.tack && ready && (layline || rounding || t - b.lastTackAt > (clearAir ? CLEAR_AIR_MIN : MIN_TACK_MIN))) doTack(b);
+          let why = '';
+          if (layline || rounding) [want, why] = [-b.tack, rounding ? 'rounding' : 'layline'];
+          else if (Math.abs(b.v) > 1.7 * W && Math.sign(b.v) === b.tack) [want, why] = [-b.tack, 'edge of the course'];
+          else if (up && b.shadowLoss > 0.12 && t - b.lastTackAt > CLEAR_AIR_MIN) [want, why] = [-b.tack, 'clear air'];
+          else [want, why] = decide(b, { up, A, brg, w, cur, spd: spdEst, tgt });
+          const clearAir = why === 'clear air';
+          if (want !== b.tack && ready && (layline || rounding || t - b.lastTackAt > (clearAir ? CLEAR_AIR_MIN : MIN_TACK_MIN))) doTack(b, why);
         }
         b.pendingTack = false;
         if (fetches(b.tack)) {

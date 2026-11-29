@@ -824,3 +824,4 @@ label.check input { width: 22px; min-height: 22px; height: 22px; flex: none; acc
 /* SAR mode: SAR-only controls are hidden unless body.sar */
 body:not(.sar) [data-sar] { display: none !important; }
 .settings { margin-top: 16px; }
+.sim-why { font-size: 11px; color: var(--muted); white-space: nowrap; }
