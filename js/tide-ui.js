@@ -359,6 +359,12 @@ export function initTides({ map, store, toast, getPos, onSelectTab, extraFor }) 
     current() {
       return station ? { station, state: tideState(station.events, nowMin()) } : null;
     },
+    /** Tide at the station nearest a position, at time tMin (minutes since epoch). */
+    async stateNear(pos, tMin = nowMin()) {
+      await ready;
+      const [n] = nearestStations(stations, pos, 1);
+      return n ? { station: n.station, nm: n.nm, state: tideState(n.station.events, tMin) } : null;
+    },
     get scrubT() {
       return scrubT;
     },

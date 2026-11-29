@@ -56,6 +56,7 @@
   <section id="sheet">
     <nav id="tabs" role="tablist">
       <button role="tab" data-tab="nav" aria-selected="true">Nav</button>
+      <button role="tab" data-tab="race">Race</button>
       <button role="tab" data-tab="tide">Tide</button>
       <button role="tab" data-tab="weather">Weather</button>
       <button role="tab" data-tab="ais">AIS <span id="ais-count" class="tab-count"></span></button>
@@ -146,6 +147,86 @@
           <label>within (min) <input id="ais-tcpa" type="number" min="1" step="1"></label>
         </div>
         <p class="muted small">AIS-SART, MOB and EPIRB-AIS beacons always raise an alarm. SAR vessels and aircraft are listed first.</p>
+      </details>
+    </div>
+
+    <!-- RACE -->
+    <div class="panel" data-panel="race" hidden>
+      <div class="row">
+        <select id="rc-course" aria-label="Saved courses"></select>
+        <button id="rc-delete" title="Delete course">🗑</button>
+      </div>
+      <details id="rc-setup">
+        <summary>New course</summary>
+        <div class="form-grid">
+          <label>Name <input id="rc-name" placeholder="e.g. Faxaflói race 1" autocomplete="off"></label>
+          <label>Course
+            <select id="rc-type">
+              <option value="wl">Windward–leeward</option>
+              <option value="triangle">Triangle (Olympic)</option>
+              <option value="custom">Custom (add marks)</option>
+            </select></label>
+          <label>Committee boat
+            <select id="rc-cb">
+              <option value="centre">Chart centre</option>
+              <option value="own">My position</option>
+              <option value="pick">Tap on chart</option>
+            </select></label>
+          <label>Beat length NM <input id="rc-leg" type="number" min="0.1" step="0.1" value="1"></label>
+          <label>Start line m <input id="rc-line" type="number" min="20" step="10" value="150"></label>
+          <label>Laps <input id="rc-laps" type="number" min="1" step="1" value="2"></label>
+        </div>
+        <button id="rc-create" class="primary">Lay course</button>
+      </details>
+
+      <h3>Wind &amp; current at the start</h3>
+      <div class="form-grid">
+        <label>Start time <input id="rc-start" type="datetime-local"></label>
+        <label>Wind from °T <input id="rc-twd" type="number" min="0" max="359" step="1" placeholder="e.g. 230"></label>
+        <label>Wind kn <input id="rc-tws" type="number" min="0" step="1"></label>
+        <label>Current to °T <input id="rc-cset" type="number" min="0" max="359" step="1"></label>
+        <label>Current kn <input id="rc-ckn" type="number" min="0" step="0.1"></label>
+      </div>
+      <button id="rc-forecast">Fill from forecast</button>
+      <p id="rc-wx-note" class="muted small"></p>
+
+      <div id="rc-has-course" hidden>
+        <p id="rc-tide" class="small"></p>
+        <p id="rc-bias" class="rc-bias"></p>
+        <div class="row">
+          <button id="rc-relay" title="Move marks so the course is square to the wind entered above">Re-lay to wind</button>
+          <button id="rc-addmark">＋ Mark</button>
+          <label class="check"><input type="checkbox" id="rc-laylines"> Laylines</label>
+        </div>
+        <div id="rc-legs"></div>
+        <div class="row">
+          <button id="rc-sail" class="primary">Navigate course</button>
+          <button id="rc-gpx">GPX</button>
+        </div>
+      </div>
+
+      <h3>Start timer</h3>
+      <div id="rc-countdown" class="rc-countdown">—:—</div>
+      <div class="row">
+        <button id="rc-t5">5 min</button>
+        <button id="rc-t3">3 min</button>
+        <button id="rc-tsync">Sync</button>
+        <button id="rc-tstop">Stop</button>
+      </div>
+      <p id="rc-line-live" class="small"></p>
+
+      <details>
+        <summary>Boat</summary>
+        <div class="form-grid">
+          <label>Type <select id="rc-boat-preset"></select></label>
+          <label>Upwind TWA ° <input id="rc-tackTwa" type="number" min="25" max="60" step="1"></label>
+          <label>Upwind kn <input id="rc-upSpeed" type="number" min="0.5" step="0.1"></label>
+          <label>Reach kn <input id="rc-reachSpeed" type="number" min="0.5" step="0.1"></label>
+          <label>Downwind TWA ° <input id="rc-gybeTwa" type="number" min="120" max="180" step="1"></label>
+          <label>Downwind kn <input id="rc-downSpeed" type="number" min="0.5" step="0.1"></label>
+          <label>Length m <input id="rc-lengthM" type="number" min="2" step="0.5"></label>
+        </div>
+        <p class="muted small">Target angles and speeds for today's wind. Leg times, laylines and the start-line gain in boat lengths use these.</p>
       </details>
     </div>
 

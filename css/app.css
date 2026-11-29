@@ -771,3 +771,24 @@ label.check input { width: 22px; min-height: 22px; height: 22px; flex: none; acc
 :root[data-night='1'] .ais-alarm button,
 :root[data-night='1'] .ais-pop button { background: #000; color: var(--text); border: 1px solid var(--text); }
 :root[data-night='1'] .vg-waves { filter: grayscale(1) sepia(1) hue-rotate(-50deg) saturate(5) brightness(0.6); }
+
+/* ---------------------------------------------------------------- Race */
+.panel[data-panel='race'] h3 { font-size: 14px; margin: 14px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.rc-bias { background: var(--panel-2); border-radius: 8px; padding: 8px 10px; font-size: 14px; }
+.rc-tbl { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.rc-tbl th, .rc-tbl td { text-align: left; padding: 4px 3px; border-bottom: 1px solid var(--panel-2); vertical-align: top; }
+.rc-tbl th { color: var(--muted); font-weight: 600; }
+.rc-tbl tr.k-beat td:nth-child(6) { color: #ff8fa3; }
+.rc-tbl tr.k-run td:nth-child(6) { color: #8ecae6; }
+.rc-tbl tr.k-reach td:nth-child(6) { color: #ffd166; }
+.rc-countdown { font-size: 56px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+.rc-countdown.last { color: #ffb703; }
+.rc-countdown.started { color: var(--ok); }
+.rc-ocs { color: var(--danger); }
+.rc-mark { transform: translate(-50%, -50%); width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+  font: 700 12px/1 system-ui, sans-serif; color: #000; background: #ffb703; border: 2px solid #fff; box-shadow: 0 1px 4px #0008; }
+.rc-mark.start { background: #2ec27e; border-radius: 4px; }
+.rc-mark.finish { background: #4cc9f0; border-radius: 4px; }
+.rc-mark.gate { background: #ff9e00; }
+.rc-wind { position: absolute; font-size: 30px; color: #fff; text-shadow: 0 0 4px #000; pointer-events: none; }
+.rc-wind-l { position: absolute; transform: translate(-50%, 18px); white-space: nowrap; font: 600 12px system-ui, sans-serif; color: #fff; text-shadow: 0 0 3px #000; pointer-events: none; }

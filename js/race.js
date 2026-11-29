@@ -1,0 +1,287 @@
+// Regatta planning: race-course templates, leg analysis, laylines (with current),
+// start-line bias and start-line distance/time. Pure functions — no DOM.
+//
+// Conventions: TWD = true wind direction the wind blows FROM (°T). TWA = angle
+// between boat heading and TWD (0 = head to wind). Starboard tack = wind over the
+// starboard (right) side, i.e. heading = TWD − TWA; port tack heading = TWD + TWA.
+// Distances in NM, speeds in knots.
+
+import { distanceNm, bearing, destination, norm360 } from './geo.js';
+
+const M_PER_NM = 1852;
+const rad = (d) => (d * Math.PI) / 180;
+const deg = (r) => (r * 180) / Math.PI;
+/** Signed smallest angle a − b in (−180, 180]. */
+export const angleDiff = (a, b) => {
+  const d = norm360(a - b);
+  return d > 180 ? d - 360 : d;
+};
+
+// ---------------------------------------------------------------------------
+// Boat performance (simple targets — edit to your boat)
+// ---------------------------------------------------------------------------
+
+/** Generic starting points, not class polars. Users should set their own numbers. */
+export const BOAT_PRESETS = {
+  dinghy: { label: 'Dinghy (generic)', tackTwa: 45, upSpeed: 4.5, reachSpeed: 6, gybeTwa: 150, downSpeed: 5, lengthM: 4.2 },
+  sportboat: { label: 'Sportboat (generic)', tackTwa: 42, upSpeed: 6, reachSpeed: 8, gybeTwa: 145, downSpeed: 8.5, lengthM: 7 },
+  keelboat: { label: 'Keelboat / cruiser-racer (generic)', tackTwa: 40, upSpeed: 6, reachSpeed: 7, gybeTwa: 155, downSpeed: 6.5, lengthM: 10 },
+};
+
+// ---------------------------------------------------------------------------
+// Course templates
+// ---------------------------------------------------------------------------
+
+/**
+ * Start line from the committee boat (starboard end, looking upwind) and the
+ * pin, square to the wind.
+ */
+function lineSquareToWind(boat, twd, lengthM) {
+  return { boat, pin: destination(boat, norm360(twd - 90), lengthM / M_PER_NM) };
+}
+const mid = (a, b) => ({ lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 });
+
+/**
+ * Build a course. `type`: 'wl' (windward–leeward with offset mark and leeward
+ * gate), 'triangle' (60° Olympic-style triangle) or 'custom' (start/finish only).
+ * Marks are rounded to port. Returns { type, twd, marks: {id: {name, role, lat, lon}}, sequence }.
+ */
+export function buildCourse({ type = 'wl', committee, twd, legNm = 1, lineM = 150, laps = 2, gateM = 60 }) {
+  const { boat, pin } = lineSquareToWind(committee, twd, lineM);
+  const startMid = mid(boat, pin);
+  const up = twd;
+  const down = norm360(twd + 180);
+  const marks = {
+    SB: { name: 'Committee boat', role: 'start', ...boat },
+    SP: { name: 'Pin', role: 'start', ...pin },
+  };
+  const seq = ['START'];
+
+  if (type === 'wl') {
+    const m1 = destination(startMid, up, legNm);
+    marks.M1 = { name: '1', role: 'mark', ...m1 };
+    // offset mark ~0.08 NM to port of the windward mark (looking upwind), slightly below it
+    marks.M1A = { name: '1a', role: 'mark', ...destination(m1, norm360(twd - 100), 0.08) };
+    // leeward gate just above the start line; 4s is the right-hand mark looking downwind
+    const gc = destination(startMid, up, 0.1);
+    marks.G4S = { name: '4s', role: 'gate', ...destination(gc, norm360(down + 90), gateM / 2 / M_PER_NM) };
+    marks.G4P = { name: '4p', role: 'gate', ...destination(gc, norm360(down - 90), gateM / 2 / M_PER_NM) };
+    for (let lap = 0; lap < laps; lap++) {
+      seq.push('M1', 'M1A');
+      if (lap < laps - 1) seq.push('GATE');
+    }
+  } else if (type === 'triangle') {
+    // equilateral triangle: leeward mark 3 near the start, 1 upwind, wing mark 2 to port (looking upwind)
+    const m3 = destination(startMid, up, 0.05);
+    const m1 = destination(m3, up, legNm);
+    const m2 = destination(m3, norm360(twd - 60), legNm);
+    marks.M1 = { name: '1', role: 'mark', ...m1 };
+    marks.M2 = { name: '2', role: 'mark', ...m2 };
+    marks.M3 = { name: '3', role: 'mark', ...m3 };
+    for (let lap = 0; lap < laps; lap++) {
+      seq.push('M1', lap === 0 ? 'M2' : null, 'M3');
+    }
+  }
+  // finish line just below the start line, square to the wind
+  const fb = destination(boat, down, 0.05);
+  const f = lineSquareToWind(fb, twd, lineM * 0.6);
+  marks.FB = { name: 'Finish boat', role: 'finish', ...f.boat };
+  marks.FP = { name: 'Finish pin', role: 'finish', ...f.pin };
+  seq.push('FINISH');
+  return { type, twd, marks, sequence: seq.filter(Boolean) };
+}
+
+/** A point representing a sequence entry (lines and gates by their middle). */
+export function pointOf(course, id) {
+  const m = course.marks;
+  if (id === 'START') return mid(m.SB, m.SP);
+  if (id === 'FINISH') return mid(m.FB, m.FP);
+  if (id === 'GATE') return mid(m.G4S, m.G4P);
+  return m[id];
+}
+export const labelOf = (course, id) =>
+  id === 'START' ? 'Start' : id === 'FINISH' ? 'Finish' : id === 'GATE' ? 'Gate 4s/4p' : course.marks[id]?.name ?? id;
+
+// ---------------------------------------------------------------------------
+// Legs and timing
+// ---------------------------------------------------------------------------
+
+/** Kind of leg for a given TWA of the rhumb line. */
+export function legKind(twa, boat) {
+  const a = Math.abs(twa);
+  if (a < boat.tackTwa) return 'beat';
+  if (a > boat.gybeTwa) return 'run';
+  return 'reach';
+}
+
+/**
+ * Time for a leg with simple targets. Beats and runs are sailed at the target
+ * TWA, so the distance sailed is longer than the rhumb line (VMG); reaches are
+ * sailed straight. Current (set °T, drift kn) is added as a vector.
+ * Returns { kind, twa, sailedNm, minutes, longTack }.
+ */
+export function legEstimate(from, to, twd, boat, current = null) {
+  const dist = distanceNm(from, to);
+  const brg = bearing(from, to);
+  const twa = angleDiff(brg, twd); // + = rhumb line to the right of the wind (port tack side)
+  const kind = legKind(twa, boat);
+  let speedAlong; // knots along the rhumb line, through the water
+  let sailedNm = dist;
+  let longTack = null;
+  if (kind === 'beat' || kind === 'run') {
+    const t = kind === 'beat' ? boat.tackTwa : boat.gybeTwa;
+    const v = kind === 'beat' ? boat.upSpeed : boat.downSpeed;
+    // VMG along the rhumb line for the better tack/gybe and its mirror
+    const a1 = Math.abs(angleDiff(norm360(twd + t), brg)); // port-tack heading vs rhumb
+    const a2 = Math.abs(angleDiff(norm360(twd - t), brg)); // starboard-tack heading vs rhumb
+    // sailing two boards that add up to the rhumb line
+    const s = Math.sin(rad(a1 + a2));
+    const legA = s > 1e-6 ? (dist * Math.sin(rad(a2))) / s : dist; // distance on port board
+    const legB = s > 1e-6 ? (dist * Math.sin(rad(a1))) / s : 0; // on starboard board
+    sailedNm = legA + legB;
+    speedAlong = (v * dist) / sailedNm;
+    longTack = legA >= legB ? 'port' : 'starboard';
+  } else {
+    speedAlong = boat.reachSpeed;
+  }
+  // current component along the rhumb line
+  if (current && Number.isFinite(current.kn) && Number.isFinite(current.set)) {
+    speedAlong += current.kn * Math.cos(rad(angleDiff(current.set, brg)));
+  }
+  const minutes = speedAlong > 0.1 ? (dist / speedAlong) * 60 : Infinity;
+  return { from, to, dist, brg, twa, kind, sailedNm, minutes, longTack };
+}
+
+/** All legs of a course with estimates and the running total. */
+export function analyseCourse(course, boat, twd = course.twd, current = null) {
+  const pts = course.sequence.map((id) => ({ id, p: pointOf(course, id) }));
+  let total = 0;
+  return pts.slice(1).map(({ id, p }, i) => {
+    const e = legEstimate(pts[i].p, p, twd, boat, current);
+    total += e.minutes;
+    return { n: i + 1, fromId: pts[i].id, toId: id, ...e, totalMinutes: total };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Laylines
+// ---------------------------------------------------------------------------
+
+/** Course over ground (°T) and speed for a heading/boat speed plus current. */
+export function cog(heading, speed, current) {
+  let e = speed * Math.sin(rad(heading));
+  let n = speed * Math.cos(rad(heading));
+  if (current && Number.isFinite(current.kn)) {
+    e += current.kn * Math.sin(rad(current.set));
+    n += current.kn * Math.cos(rad(current.set));
+  }
+  return { cog: norm360(deg(Math.atan2(e, n))), sog: Math.hypot(e, n) };
+}
+
+/**
+ * Laylines for a mark approached upwind ('up') or downwind ('down'): the two
+ * lines through the mark that a boat on each tack/gybe sails along to fetch it,
+ * over the ground (so current bends them). Returns
+ * [{ tack: 'starboard'|'port', heading, cog, bearingFromMark }].
+ */
+export function laylines(twd, boat, approach = 'up', current = null) {
+  const twa = approach === 'up' ? boat.tackTwa : boat.gybeTwa;
+  const v = approach === 'up' ? boat.upSpeed : boat.downSpeed;
+  return [
+    { tack: 'starboard', heading: norm360(twd - twa) },
+    { tack: 'port', heading: norm360(twd + twa) },
+  ].map((l) => {
+    const g = cog(l.heading, v, current);
+    return { ...l, cog: g.cog, sog: g.sog, bearingFromMark: norm360(g.cog + 180) };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Start line
+// ---------------------------------------------------------------------------
+
+/**
+ * Start-line bias. Positive = committee-boat (starboard) end favoured.
+ * gainM = how much further upwind the favoured end is (metres);
+ * gainBoatLengths for a given boat length.
+ */
+export function lineBias(boatEnd, pinEnd, twd, boatLengthM = 7) {
+  const lineBrg = bearing(boatEnd, pinEnd); // committee boat -> pin
+  const square = norm360(lineBrg + 90); // perpendicular pointing upwind when square
+  const bias = angleDiff(twd, square);
+  const lengthM = distanceNm(boatEnd, pinEnd) * M_PER_NM;
+  const gainM = lengthM * Math.sin(rad(Math.abs(bias)));
+  return {
+    bias,
+    favoured: Math.abs(bias) < 2 ? 'square' : bias > 0 ? 'boat' : 'pin',
+    lengthM,
+    gainM,
+    gainBoatLengths: gainM / boatLengthM,
+    lineBrg,
+  };
+}
+
+/**
+ * Own position relative to the start line: signed distance (m) — positive on
+ * the pre-start (downwind) side — the closest point, and time to reach the line
+ * at current SOG/COG (seconds; Infinity when not closing).
+ */
+export function lineDistance(pos, boatEnd, pinEnd, twd, sog = NaN, cogDeg = NaN) {
+  // local flat projection around the line (metres)
+  const o = boatEnd;
+  const toXY = (p) => {
+    const d = distanceNm(o, p) * M_PER_NM;
+    const b = rad(bearing(o, p));
+    return [d * Math.sin(b), d * Math.cos(b)];
+  };
+  const [px, py] = toXY(pos);
+  const [qx, qy] = toXY(pinEnd);
+  const L2 = qx * qx + qy * qy;
+  const t = Math.max(0, Math.min(1, (px * qx + py * qy) / L2));
+  const cx = t * qx;
+  const cy = t * qy;
+  const dist = Math.hypot(px - cx, py - cy);
+  // side: compare with the upwind direction
+  const ux = Math.sin(rad(twd));
+  const uy = Math.cos(rad(twd));
+  // normal of the line pointing downwind
+  let nx = -qy;
+  let ny = qx;
+  if (nx * ux + ny * uy > 0) {
+    nx = -nx;
+    ny = -ny;
+  }
+  const nlen = Math.hypot(nx, ny);
+  const signed = ((px * nx + py * ny) / nlen) >= 0 ? dist : -dist; // + = below the line (pre-start side)
+  let seconds = Infinity;
+  if (Number.isFinite(sog) && Number.isFinite(cogDeg) && sog > 0.2) {
+    const vx = sog * Math.sin(rad(cogDeg));
+    const vy = sog * Math.cos(rad(cogDeg));
+    const closing = -(vx * nx + vy * ny) / nlen; // knots towards the line (upwind side)
+    if (closing > 0.05 && signed > 0) seconds = (signed / M_PER_NM / closing) * 3600;
+  }
+  return { distM: signed, onCourseSide: signed < 0, fraction: t, seconds };
+}
+
+// ---------------------------------------------------------------------------
+// Start sequence timer
+// ---------------------------------------------------------------------------
+
+/** Seconds left to the start (negative after), for a start time (ms). */
+export const secondsToStart = (startAt, now = Date.now()) => (startAt - now) / 1000;
+
+/**
+ * Sync the countdown to the nearest whole minute (pressed on a sound/flag
+ * signal). Returns the new start time (ms).
+ */
+export function syncToMinute(startAt, now = Date.now()) {
+  const left = (startAt - now) / 1000;
+  const mins = Math.max(0, Math.round(left / 60));
+  return now + mins * 60 * 1000;
+}
+
+/** "4:59", "-0:12" */
+export function formatCountdown(sec) {
+  const s = Math.round(Math.abs(sec));
+  return `${sec < 0 ? '+' : ''}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}

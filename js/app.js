@@ -14,9 +14,10 @@ import {
   toGpx,
 } from './geo.js';
 import { initTides } from './tide-ui.js';
-import { initWeather } from './weather-ui.js';
+import { initWeather, pointForecast } from './weather-ui.js';
 import { initWarnings } from './warnings-ui.js';
 import { initAis } from './ais-ui.js';
+import { initRace } from './race-ui.js';
 
 // ---------------------------------------------------------------------------
 // Persistence (localStorage can be unavailable; never let that break the app)
@@ -312,6 +313,21 @@ const ais = initAis({
 overlays['AIS targets'] = ais.layer;
 if ((Array.isArray(savedOverlays) && savedOverlays.includes('AIS targets')) || ais.cfg.onboard || ais.cfg.internet) ais.layer.addTo(map);
 
+// Regatta planner: course designer, laylines, start-line bias, start timer.
+const race = initRace({
+  map,
+  store,
+  toast: (...a) => toast(...a),
+  getPos: () => state.fix,
+  pickPoint: (cb) => startPick(cb),
+  startRoute: (name, points) => setTarget({ name, points, idx: 0, isRoute: true }),
+  download,
+  tides,
+  pointForecast,
+  selectTab: (t) => selectTab(t),
+});
+overlays['Race course'] = race.layer;
+
 L.control.layers(baseLayers, overlays, { position: 'topright' }).addTo(map);
 L.control.scale({ imperial: false, metric: true, position: 'bottomleft' }).addTo(map);
 
@@ -434,6 +450,7 @@ function selectTab(name) {
   if (name === 'tide') tides.render();
   if (name === 'weather') weather.renderForecast();
   if (name === 'ais') ais.render();
+  if (name === 'race') race.render();
   setTimeout(() => map.invalidateSize(), 50);
 }
 document.querySelectorAll('#tabs [role="tab"]').forEach((b) => b.addEventListener('click', () => selectTab(b.dataset.tab)));
