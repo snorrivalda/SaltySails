@@ -277,15 +277,16 @@
         </div>
         <p class="sim-key small">Wind kn
           <span style="background:#b8c7d6">&lt;4</span><span style="background:#8ecae6">4–7</span><span style="background:#52b788">7–10</span><span style="background:#ffd166">10–13</span><span style="background:#f8961e">13–17</span><span style="background:#e63946">17+</span>
-          · arrows point where the wind blows · dark patches = gusts · blue arrows = current · white dashes = sea-breeze front</p>
+          · arrows point where the wind blows · dark patches = gusts · blue arrows = current · white dashes = sea-breeze front · grey cones = wind shadow · 💨 = in bad air</p>
         <div id="sim-board"></div>
         <div id="sim-debrief" class="sim-debrief" hidden></div>
       </div>
       <details>
         <summary>Fleet &amp; boat</summary>
         <label>Boat <select id="sim-boat"></select></label>
+        <label class="check"><input type="checkbox" id="sim-shadow"> <span><b>Wind shadow</b> — each boat takes wind from the boats close behind it (dark cones). Boats tack away to find clear air.</span></label>
         <div id="sim-fleet" class="sim-fleet"></div>
-        <p class="muted small">A simple model for teaching, not a weather forecast: the wind and current are made up to show one effect at a time. Every boat has the same speed; only the decisions differ. Space bar or T tacks your boat on a keyboard.</p>
+        <p class="muted small">A simple model for teaching, not a weather forecast: the wind and current are made up to show one effect at a time. Every boat has the same speed; only the decisions differ. Space bar or T works the big button on a keyboard. Marks are rounded to port (the right-hand gate mark, 4s, to starboard).</p>
       </details>
     </div>
 

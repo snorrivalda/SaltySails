@@ -105,8 +105,16 @@ export const STRATEGIES = {
   middle: { label: 'Stays in the middle', color: '#f4a261', short: 'M', tip: 'Plays the shifts but never strays far from the middle.' },
   shifts: { label: 'Plays the shifts', color: '#9b5de5', short: 'S', tip: 'Always sails the tack that points closest to the mark (tacks on headers).' },
   pressure: { label: 'Looks for more wind', color: '#00b4d8', short: 'P', tip: 'Heads for the side with more wind; otherwise plays the shifts.' },
-  user: { label: 'You', color: '#ff006e', short: '★', tip: 'You decide when to tack and gybe.' },
+  pin: { label: 'Pin end', color: '#e63946', short: 'P', tip: 'Starts at the pin (left) end, on time.', start: { f: 0.08, late: 0, early: 0 } },
+  boatEnd: { label: 'Committee-boat end', color: '#2a9d8f', short: 'B', tip: 'Starts at the committee-boat (right) end, on time.', start: { f: 0.92, late: 0, early: 0 } },
+  midline: { label: 'Middle, on time', color: '#f4a261', short: 'M', tip: 'Starts in the middle of the line, on time.', start: { f: 0.5, late: 0, early: 0 } },
+  late: { label: 'Middle, late', color: '#9b5de5', short: 'L', tip: 'Starts in the middle but 15 seconds late.', start: { f: 0.38, late: 15, early: 0 } },
+  early: { label: 'Too early (OCS)', color: '#00b4d8', short: 'X', tip: 'Crosses the line before the gun and has to go back.', start: { f: 0.65, late: 0, early: 10 } },
+  user: { label: 'You', color: '#ff006e', short: '★', tip: 'You decide when to tack and gybe.', start: { f: 0.25, late: 0, early: 0 } },
 };
+
+/** Boats raced in a scenario unless it says otherwise. */
+export const RACE_FLEET = ['left', 'right', 'middle', 'shifts', 'pressure'];
 
 /**
  * Lesson scenarios. Angles relative to the course axis (+ = veer, wind shifts
@@ -116,11 +124,11 @@ export const SCENARIOS = [
   {
     id: 'shifty',
     title: 'Shifty offshore breeze',
-    intro: 'Wind blowing off the land swings back and forth, about 10° each way every 6 minutes. Typical of an offshore wind coming down off hills and buildings.',
+    intro: 'Wind blowing off the land swings back and forth, about 12° each way every 5 minutes. Typical of an offshore wind coming down off hills and buildings.',
     watch: 'Watch the wind arrows swing. When your bow is pushed away from the mark (a header), tack — you will be lifted on the new tack.',
     lesson: 'In oscillating wind: tack on the headers, sail the lifts, and stay near the middle so you are ready for the next shift. Boats that sail far to one side miss half the shifts.',
     seed: 11,
-    wind: { kn: 10, osc: { amp: 10, period: 6, phase: 0.6 } },
+    wind: { kn: 10, osc: { amp: 12, period: 5, phase: 0.6 } },
   },
   {
     id: 'persistent',
@@ -169,6 +177,18 @@ export const SCENARIOS = [
     current: { set: 180, kn: 0.8, sideKn: 0.8, turnMin: 35 },
   },
   {
+    id: 'start',
+    title: 'The start: line bias and timing',
+    intro: 'The wind has backed 10° since the line was laid, so the pin (left) end is closer to the wind and to the first mark. The race starts with 1½ minutes to go. Each boat waits below the line, then sheets in and goes.',
+    watch: 'Who is first to the windward mark? Compare the pin end and the committee-boat end, and the boat that was late. What happens to the boat that was over early? Sailing yourself: press GO when the time to the line equals the time left.',
+    lesson: 'Start at the favoured end — here the pin, because the wind backed. Cross the line at full speed exactly at the gun: know your time to the line and burn the extra time below it. A late start leaves you in the bad air of the boats ahead; an early start (OCS) means going back and starting last.',
+    seed: 18,
+    prestartMin: 1.5,
+    finishAfterLeg: 2,
+    fleet: ['pin', 'boatEnd', 'midline', 'late', 'early'],
+    wind: { kn: 10, dir: -10, osc: { amp: 2, period: 8 } },
+  },
+  {
     id: 'custom',
     title: 'Make your own',
     intro: 'Set up your own wind and current below and test ideas.',
@@ -185,16 +205,20 @@ export const SCENARIOS = [
 // Simulation
 // ---------------------------------------------------------------------------
 
-const ROUND_NM = 0.025; // ~45 m: close enough to call the mark rounded
+const ROUND_R = 0.012; // ~22 m: how wide of the mark the boats round it
+const ARRIVE_NM = 0.007; // ~13 m: close enough to a rounding point
+const SHADOW_LEN = 7; // wind shadow reaches this many boat lengths downwind
 const TACK_SEC = 8; // manoeuvre time; speed drops during it
+const ACCEL_MIN = 0.16; // ~10 s lost getting up to speed from a standstill
 const MIN_TACK_MIN = 0.75; // AI won't tack more often than this (except at the layline)
+const CLEAR_AIR_MIN = 2; // tack away from bad air at most this often
 const MAX_MIN = 180;
 
 /**
  * Create a simulation. `geom` from courseGeometry(); `boat` targets (BOAT_PRESETS);
  * `fleet` list of strategy ids (one boat each; 'user' is steered by you).
  */
-export function createSim({ scenario, geom, boat, fleet }) {
+export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true }) {
   const sc = scenario;
   const W = geom.W;
   const rnd = mulberry32(sc.seed ?? 1);
@@ -268,10 +292,11 @@ export function createSim({ scenario, geom, boat, fleet }) {
   }
 
   const sim = {
-    t: 0,
+    t: sc.prestartMin ? -sc.prestartMin : 0,
     scenario: sc,
     geom,
     boat,
+    shadow: shadowOn,
     puffs: () => puffs.map((p) => puffAt(p, sim.t)),
     front: () => frontAt(sim.t),
     windAt,
@@ -280,59 +305,186 @@ export function createSim({ scenario, geom, boat, fleet }) {
     done: false,
   };
 
-  // Line up the fleet along the start line, just below it, on starboard.
-  const lineA = geom.marks.SP;
-  const lineB = geom.marks.SB;
+  const lenNm = (boat.lengthM || 5) / 1852;
+  const lineA = geom.marks.SP; // pin, left end
+  const lineB = geom.marks.SB; // committee boat, right end
+  const lineAt = (f) => ({ u: lineA.u + (lineB.u - lineA.u) * f, v: lineA.v + (lineB.v - lineA.v) * f });
+  // Unit normal of the start line pointing down the course (to the pre-start side).
+  const lineN = (() => {
+    const du = lineB.u - lineA.u;
+    const dv = lineB.v - lineA.v;
+    const L = Math.hypot(du, dv) || 1;
+    const n = { u: dv / L, v: -du / L };
+    return n.u > 0 ? { u: -n.u, v: -n.v } : n;
+  })();
+  const SPOT_OVER = 0.01; // boats aim this far past the line, so they cross it at speed
+  const spotAt = (f) => {
+    const p = lineAt(f);
+    return { u: p.u - lineN.u * SPOT_OVER, v: p.v - lineN.v * SPOT_OVER };
+  };
+  /** Where along the line (0 = pin, 1 = committee boat) a point is. */
+  const lineFrac = (p) => {
+    const du = lineB.u - lineA.u;
+    const dv = lineB.v - lineA.v;
+    return ((p.u - lineA.u) * du + (p.v - lineA.v) * dv) / (du * du + dv * dv || 1);
+  };
+  /** NM below the start line (negative = over it, on the course side). */
+  const belowLine = (p) => (p.u - lineA.u) * lineN.u + (p.v - lineA.v) * lineN.v;
+
+  // Line up the fleet. Normal races: just below the line at the gun, on starboard.
+  // Start lesson: each boat waits at its chosen spot below the line before the gun.
   fleet.forEach((strategy, i) => {
-    const f = (i + 0.5) / fleet.length;
-    const pos = { u: lineA.u + (lineB.u - lineA.u) * f - 0.004, v: lineA.v + (lineB.v - lineA.v) * f };
-    const w = windAt(pos.u, pos.v, 0);
+    const st = STRATEGIES[strategy];
+    const plan = sc.prestartMin ? st.start ?? { f: (i + 0.5) / fleet.length, late: 0, early: 0 } : null;
+    const f = plan ? plan.f : (i + 0.5) / fleet.length;
+    const onLine = lineAt(f);
+    let pos = { u: onLine.u + lineN.u * 0.004, v: onLine.v + lineN.v * 0.004 };
+    if (plan) {
+      // Wait on the close-hauled starboard line that leads to the chosen spot.
+      const h = rad(windAt(onLine.u, onLine.v, sim.t).dir - boat.tackTwa);
+      pos = { u: onLine.u - 0.065 * Math.cos(h), v: onLine.v - 0.065 * Math.sin(h) };
+    }
+    const w = windAt(pos.u, pos.v, sim.t);
     sim.boats.push({
       id: strategy,
       strategy,
-      ...STRATEGIES[strategy],
+      ...st,
+      plan,
+      spot: plan ? spotAt(f) : null,
       u: pos.u,
       v: pos.v,
       tack: -1,
       heading: w.dir - boat.tackTwa,
-      speed: boatSpeed(boat.tackTwa, w.kn, boat) * 0.8,
-      leg: 1,
+      speed: plan ? 0.5 : boatSpeed(boat.tackTwa, w.kn, boat) * 0.8,
+      leg: plan ? 0 : 1,
+      sub: 0,
+      rounding: null,
       lastTackAt: -10,
-      maneuverUntil: -1,
+      maneuverUntil: -10,
       tacks: 0,
       roundings: [],
       finishedAt: null,
+      startedAt: plan ? null : 0,
+      ocs: false,
+      wasOcs: false,
+      go: false,
       trail: [{ u: pos.u, v: pos.v }],
       avgDir: w.dir,
       wind: w,
+      shadowLoss: 0,
       mode: 'up',
       dist: 0,
       pendingTack: false,
     });
   });
 
-  function target(b) {
-    const id = geom.sequence[b.leg];
-    const m = geom.marks;
-    if (id === 'GATE') return dist(b, m.G4S) < dist(b, m.G4P) ? m.G4S : m.G4P;
-    if (id === 'FINISH') return { u: (m.FB.u + m.FP.u) / 2, v: (m.FB.v + m.FP.v) / 2 };
-    if (id === 'START') return { u: (m.SB.u + m.SP.u) / 2, v: (m.SB.v + m.SP.v) / 2 };
-    return m[id];
+  // ------------------------------------------------------------ marks & rounding
+  const seq = geom.sequence;
+  const M = geom.marks;
+  const mid = (a, b) => ({ u: (a.u + b.u) / 2, v: (a.v + b.v) / 2 });
+  function seqPoint(i) {
+    const id = seq[i];
+    if (id === 'START') return mid(M.SB, M.SP);
+    if (id === 'FINISH') return mid(M.FB, M.FP);
+    if (id === 'GATE') return mid(M.G4S, M.G4P);
+    return M[id];
   }
 
-  function arrived(b) {
-    const id = geom.sequence[b.leg];
-    const m = geom.marks;
-    if (id === 'GATE') return dist(b, m.G4S) < ROUND_NM || dist(b, m.G4P) < ROUND_NM;
-    if (id === 'FINISH' || id === 'START') {
-      const [a, c] = id === 'FINISH' ? [m.FP, m.FB] : [m.SP, m.SB];
-      // distance to the line segment
-      const L2 = (c.u - a.u) ** 2 + (c.v - a.v) ** 2 || 1e-9;
-      const k = clamp(((b.u - a.u) * (c.u - a.u) + (b.v - a.v) * (c.v - a.v)) / L2, 0, 1);
-      return Math.hypot(b.u - (a.u + k * (c.u - a.u)), b.v - (a.v + k * (c.v - a.v))) < ROUND_NM;
-    }
-    return dist(b, m[id]) < ROUND_NM;
+  /**
+   * Points a boat sails through to round mark `markId` (sequence entry i): the
+   * mark is left to port (to starboard for the starboard gate mark 4s), so the
+   * points sit a few boat lengths outside the turn. Big turns (windward mark,
+   * gate) get three points so the boat goes right round the mark.
+   */
+  function roundingPlan(i, markId) {
+    const m = M[markId];
+    const prev = seqPoint(i - 1);
+    const next = i + 1 < seq.length ? seqPoint(i + 1) : m;
+    const dIn = brgTo(prev, m);
+    const dOut = brgTo(m, next);
+    const side = markId === 'G4S' ? -1 : 1;
+    const nrm = (h) => ({ u: Math.cos(rad(h + 90 * side)), v: Math.sin(rad(h + 90 * side)) });
+    const nIn = nrm(dIn);
+    const nOut = nrm(dOut);
+    const at = (n) => ({ u: m.u + ROUND_R * n.u, v: m.v + ROUND_R * n.v, mark: markId });
+    const bis = { u: nIn.u + nOut.u, v: nIn.v + nOut.v };
+    const L = Math.hypot(bis.u, bis.v);
+    const outside = L > 0.5 ? { u: bis.u / L, v: bis.v / L } : { u: Math.cos(rad(dIn)), v: Math.sin(rad(dIn)) };
+    return Math.abs(angleDiff(dOut, dIn)) > 80 ? [at(nIn), at(outside), at(nOut)] : [at(outside)];
   }
+
+  function target(b) {
+    const id = seq[b.leg];
+    if (id === 'START' || id === 'FINISH') return seqPoint(b.leg);
+    if (!b.rounding) {
+      let markId = id;
+      if (id === 'GATE') {
+        // Pick the nearer gate mark; commit once close.
+        markId = dist(b, M.G4S) < dist(b, M.G4P) ? 'G4S' : 'G4P';
+        if (Math.min(dist(b, M.G4S), dist(b, M.G4P)) > 0.12) return M[markId];
+      }
+      b.rounding = roundingPlan(b.leg, markId);
+      b.sub = 0;
+    }
+    return b.rounding[b.sub];
+  }
+
+  /** Did the path p0→p1 cross the segment a–c? */
+  function crosses(p0, p1, a, c) {
+    const o = (p, q, r) => (q.u - p.u) * (r.v - p.v) - (q.v - p.v) * (r.u - p.u);
+    return o(p0, p1, a) * o(p0, p1, c) <= 0 && o(a, c, p0) * o(a, c, p1) <= 0;
+  }
+
+  function nextLeg(b, t) {
+    b.roundings.push(t);
+    b.leg += 1;
+    b.rounding = null;
+    b.sub = 0;
+    if (b.leg >= seq.length || (sc.finishAfterLeg && b.leg >= sc.finishAfterLeg)) {
+      b.finishedAt = t;
+      b.dist = 0;
+    }
+  }
+
+  // ------------------------------------------------------------ wind shadow
+  /**
+   * Fraction of the wind left at boat b after the wind shadows of the other boats:
+   * a cone up to SHADOW_LEN boat lengths downwind of each boat, strongest close behind.
+   */
+  function shadowAt(b, dir) {
+    if (!sim.shadow) return 1;
+    const dd = rad(dir + 180);
+    const cu = Math.cos(dd);
+    const sv = Math.sin(dd);
+    const Ln = lenNm * SHADOW_LEN;
+    let f = 1;
+    for (const o of sim.boats) {
+      if (o === b || o.finishedAt != null) continue;
+      const du = b.u - o.u;
+      const dv = b.v - o.v;
+      const d = du * cu + dv * sv;
+      if (d <= 0 || d >= Ln) continue;
+      const l = Math.abs(-du * sv + dv * cu);
+      const hw = lenNm * (0.8 + (1.5 * d) / Ln);
+      if (l < hw) f *= 1 - 0.35 * (1 - d / Ln) * (1 - l / hw);
+    }
+    return f;
+  }
+
+  /** Shadow cones for drawing: [apex-left, apex-right, far-right, far-left] per boat. */
+  sim.shadows = () =>
+    !sim.shadow
+      ? []
+      : sim.boats
+          .filter((b) => b.finishedAt == null)
+          .map((b) => {
+            const dd = rad(b.wind.dir + 180);
+            const a = { u: Math.cos(dd), v: Math.sin(dd) };
+            const n = { u: -a.v, v: a.u };
+            const Ln = lenNm * SHADOW_LEN;
+            const pt = (d, l) => ({ u: b.u + a.u * d + n.u * l, v: b.v + a.v * d + n.v * l });
+            return { id: b.id, pts: [pt(0, -0.8 * lenNm), pt(0, 0.8 * lenNm), pt(Ln, 2.3 * lenNm), pt(Ln, -2.3 * lenNm)] };
+          });
 
   /** Course over ground for a heading, with the current. */
   function cogOf(h, spd, cur) {
@@ -353,6 +505,9 @@ export function createSim({ scenario, geom, boat, fleet }) {
     const { up, A, brg, w, cur, spd, tgt } = ctx;
     const score = (tk) => Math.abs(angleDiff(cogOf(w.dir + tk * A, spd, cur).cog, brg));
     const shifts = () => (score(-b.tack) + 5 < score(b.tack) ? -b.tack : b.tack);
+    // Start lesson: after the gun every boat sails the same simple plan (starboard
+    // to the layline), so the start alone decides who is ahead.
+    if (b.plan && b.strategy !== 'user') return -1;
     switch (b.strategy) {
       case 'left':
         return -1;
@@ -377,56 +532,117 @@ export function createSim({ scenario, geom, boat, fleet }) {
     }
   }
 
+  /** Minutes to reach the boat's spot on the line from a standstill, sailing close-hauled. */
+  function timeToLine(b, w) {
+    const full = Math.max(0.3, boatSpeed(boat.tackTwa, w.kn, boat));
+    const below = Math.max(0, belowLine(b));
+    // The spot is SPOT_OVER beyond the line on the same path: scale down to the line.
+    const toLine = (dist(b, b.spot) * below) / (below + SPOT_OVER);
+    return (toLine / full) * 60 + (b.go ? 0 : ACCEL_MIN);
+  }
+
+  /** Before the gun and until the boat has started properly. Returns the heading. */
+  function startHeading(b, w, t) {
+    const below = belowLine(b);
+    // Aim for the boat's spot on the line, but no higher than close-hauled.
+    const toSpot = brgTo(b, b.spot);
+    const closeHauled = Math.abs(angleDiff(toSpot, w.dir)) < boat.tackTwa ? w.dir - boat.tackTwa : toSpot;
+    if (t < 0) {
+      if (!b.go) {
+        if (b.strategy !== 'user') {
+          // Time to sail to the spot at full speed, plus a few seconds to speed up.
+          const need = timeToLine(b, w) + (b.plan.early - b.plan.late) / 60;
+          if (-t <= need) b.go = true;
+        }
+      }
+      return b.go ? closeHauled : w.dir - 30; // luffing, sails flapping, while waiting
+    }
+    if (b.strategy === 'user' && !b.go && t > 0.5) b.go = true; // don't sit there all race
+    if (b.ocs) {
+      // Over early: dip back below the line, then start again.
+      if (below > 0.006) {
+        b.ocs = false;
+        b.spot = spotAt(clamp(lineFrac(b), 0.15, 0.85)); // start again from here
+        return closeHauled;
+      }
+      return brgTo(b, { u: b.u + lineN.u, v: b.v + lineN.v });
+    }
+    return b.go ? closeHauled : w.dir - 30;
+  }
+
   function stepBoat(b, dt) {
     if (b.finishedAt != null) return;
     const t = sim.t;
-    const w = windAt(b.u, b.v, t);
+    const w0 = windAt(b.u, b.v, t);
+    const sh = shadowAt(b, w0.dir);
+    const w = { dir: w0.dir, kn: w0.kn * sh };
+    b.shadowLoss = 1 - sh;
     const cur = currentAt(b.u, b.v, t);
     b.wind = w;
     b.avgDir += (angleDiff(w.dir, b.avgDir) * dt) / 240; // ~4-minute running average
-    const tgt = target(b);
-    const brg = brgTo(b, tgt);
-    b.dist = dist(b, tgt);
-    const twaT = Math.abs(angleDiff(brg, w.dir));
-    const spdEst = Math.max(1, b.speed);
-
+    const prev = { u: b.u, v: b.v };
     let heading;
-    // Heading that makes good the bearing to the mark, allowing for the current.
-    const direct = brg - angleDiff(cogOf(brg, spdEst, cur).cog, brg);
-    const twaDirect = Math.abs(angleDiff(direct, w.dir));
-    if (twaT > boat.tackTwa + 2 && twaT < boat.gybeTwa - 2 && twaDirect >= boat.tackTwa && twaDirect <= boat.gybeTwa + 10) {
-      b.mode = 'reach';
-      heading = direct;
-      // On a reach, sail on whichever tack the wind puts you.
-      const side = angleDiff(w.dir, heading) > 0 ? -1 : 1;
-      if (side !== b.tack) b.tack = side;
+
+    if (b.leg === 0) {
+      b.mode = 'start';
+      heading = startHeading(b, w, t);
+      b.dist = Math.max(0, belowLine(b));
     } else {
-      const up = Math.min(twaT, twaDirect) <= boat.tackTwa + 2;
-      b.mode = up ? 'up' : 'down';
-      const A = up ? boat.tackTwa : boat.gybeTwa;
-      const sgn = up ? 1 : -1;
-      const fetches = (tk) => tk * angleDiff(brg, cogOf(w.dir + tk * A, spdEst, cur).cog) * sgn >= 0;
-      if (b.strategy === 'user') {
-        if (b.pendingTack && t >= b.maneuverUntil) doTack(b);
-      } else if (!fetches(b.tack)) {
-        let want;
-        if (fetches(-b.tack)) want = -b.tack; // layline
-        else if (Math.abs(b.v) > 1.7 * W && Math.sign(b.v) === b.tack) want = -b.tack; // edge of the area
-        else want = decide(b, { up, A, brg, w, cur, spd: spdEst, tgt });
-        const layline = fetches(-b.tack);
-        if (want !== b.tack && (layline || t - b.lastTackAt > MIN_TACK_MIN) && t >= b.maneuverUntil) doTack(b);
-      }
-      b.pendingTack = false;
-      if (fetches(b.tack)) {
-        // On the layline: steer for the mark, allowing for the current.
+      const tgt = target(b);
+      const brg = brgTo(b, tgt);
+      b.dist = dist(b, tgt);
+      const twaT = Math.abs(angleDiff(brg, w.dir));
+      const spdEst = Math.max(1, b.speed);
+      // Heading that makes good the bearing to the target, allowing for the current.
+      const direct = brg - angleDiff(cogOf(brg, spdEst, cur).cog, brg);
+      const twaDirect = Math.abs(angleDiff(direct, w.dir));
+      const rounding = b.rounding && b.sub > 0; // in the middle of rounding a mark
+      if (twaT > boat.tackTwa + 2 && twaT < boat.gybeTwa - 2 && twaDirect >= boat.tackTwa && twaDirect <= boat.gybeTwa + 10) {
+        b.mode = 'reach';
         heading = direct;
-        if (up && Math.abs(angleDiff(heading, w.dir)) < A) heading = w.dir + b.tack * A;
-      } else heading = w.dir + b.tack * A;
+        const side = angleDiff(w.dir, heading) > 0 ? -1 : 1; // the tack the wind puts you on
+        if (side !== b.tack) b.tack = side;
+      } else {
+        const up = Math.min(twaT, twaDirect) <= boat.tackTwa + 2;
+        b.mode = up ? 'up' : 'down';
+        const A = up ? boat.tackTwa : boat.gybeTwa;
+        const sgn = up ? 1 : -1;
+        const fetches = (tk) => tk * angleDiff(brg, cogOf(w.dir + tk * A, spdEst, cur).cog) * sgn >= 0;
+        const ready = t >= b.maneuverUntil;
+        if (b.strategy === 'user' && !rounding) {
+          if (b.pendingTack && ready) doTack(b);
+        } else if (!fetches(b.tack)) {
+          const layline = fetches(-b.tack);
+          let want;
+          if (layline || rounding) want = -b.tack;
+          else if (Math.abs(b.v) > 1.7 * W && Math.sign(b.v) === b.tack) want = -b.tack; // edge of the area
+          else if (up && b.shadowLoss > 0.12 && t - b.lastTackAt > CLEAR_AIR_MIN) want = -b.tack; // tack for clear air
+          else want = decide(b, { up, A, brg, w, cur, spd: spdEst, tgt });
+          const clearAir = want !== b.tack && b.shadowLoss > 0.12;
+          if (want !== b.tack && ready && (layline || rounding || t - b.lastTackAt > (clearAir ? CLEAR_AIR_MIN : MIN_TACK_MIN))) doTack(b);
+        }
+        b.pendingTack = false;
+        if (fetches(b.tack)) {
+          heading = direct;
+          if (up && Math.abs(angleDiff(heading, w.dir)) < A) heading = w.dir + b.tack * A;
+        } else heading = w.dir + b.tack * A;
+      }
     }
+
     b.heading = heading;
     b.twa = Math.abs(angleDiff(heading, w.dir));
     const maneuver = t < b.maneuverUntil;
-    const tgtSpeed = boatSpeed(b.twa, w.kn, boat) * (maneuver ? 0.45 : 1);
+    const luffing = b.leg === 0 && !b.go && !b.ocs;
+    let tgtSpeed = luffing ? 0.3 : boatSpeed(b.twa, w.kn, boat) * (maneuver ? 0.45 : 1);
+    // Computer boats burn off spare seconds before the gun by easing the sails.
+    if (b.leg === 0 && b.go && t < 0 && b.strategy !== 'user' && !b.ocs) {
+      const full = Math.max(0.3, boatSpeed(boat.tackTwa, w.kn, boat));
+      const below = Math.max(0, belowLine(b));
+      const atFull = ((dist(b, b.spot) * below) / (below + SPOT_OVER) / full) * 60;
+      const aimAt = -t - (b.plan.early - b.plan.late) / 60;
+      const relag = 0.1 * (1 - Math.min(1, b.speed / full)); // time to get back up to speed
+      if (atFull + relag < aimAt - 0.01) tgtSpeed *= 0.45;
+    }
     b.speed += (tgtSpeed - b.speed) * Math.min(1, dt / 6);
     const c = cogOf(heading, b.speed, cur);
     b.cog = c.cog;
@@ -434,14 +650,27 @@ export function createSim({ scenario, geom, boat, fleet }) {
     b.u += (c.du * dt) / 3600;
     b.v += (c.dv * dt) / 3600;
     const last = b.trail[b.trail.length - 1];
-    if (Math.hypot(b.u - last.u, b.v - last.v) > 0.01) b.trail.push({ u: b.u, v: b.v });
+    if (Math.hypot(b.u - last.u, b.v - last.v) > 0.006) b.trail.push({ u: b.u, v: b.v });
 
-    if (arrived(b)) {
-      b.roundings.push(t);
-      b.leg += 1;
-      if (b.leg >= geom.sequence.length) {
-        b.finishedAt = t;
-        b.dist = 0;
+    // Progress: start, mark roundings, finish.
+    const tNew = t + dt / 60;
+    if (b.leg === 0) {
+      if (t < 0 && tNew >= 0 && belowLine(b) < 0) {
+        b.ocs = b.wasOcs = true; // over the line at the gun
+      } else if (tNew >= 0 && !b.ocs && belowLine(prev) > 0 && belowLine(b) <= 0) {
+        if (crosses(prev, b, lineA, lineB)) {
+          b.startedAt = tNew;
+          nextLeg(b, tNew);
+        } else b.ocs = true; // missed the line: go back round and cross it properly
+      }
+    } else if (seq[b.leg] === 'FINISH') {
+      if (crosses(prev, b, M.FP, M.FB)) nextLeg(b, tNew);
+    } else if (b.rounding) {
+      const p = b.rounding[b.sub];
+      const nextP = b.rounding[b.sub + 1];
+      if (dist(b, p) < ARRIVE_NM || (nextP && dist(b, p) < 2 * ARRIVE_NM && dist(b, nextP) < dist(p, nextP))) {
+        b.sub += 1;
+        if (b.sub >= b.rounding.length) nextLeg(b, tNew);
       }
     }
   }
@@ -468,11 +697,23 @@ export function createSim({ scenario, geom, boat, fleet }) {
     if (b && b.finishedAt == null) b.pendingTack = true;
   };
 
-  /** Leaderboard: finished first by time, then by legs completed, then by distance to the next mark. */
+  /** Start lesson: the user's boat sheets in and goes for the line. */
+  sim.go = (id = 'user') => {
+    const b = sim.boats.find((x) => x.id === id);
+    if (b) b.go = true;
+  };
+
+  /** Pre-start numbers for a boat: NM below the line, minutes to the line at full speed. */
+  sim.lineInfo = (b) => ({ below: belowLine(b), minutes: b.spot ? timeToLine(b, b.wind) : NaN });
+
+  /** Leaderboard: finished first by time, then by legs and rounding progress, then distance to go. */
   sim.ranking = () =>
     sim.boats
       .slice()
-      .sort((a, b) => (a.finishedAt ?? Infinity) - (b.finishedAt ?? Infinity) || b.leg - a.leg || a.dist - b.dist);
+      .sort(
+        (a, b) =>
+          (a.finishedAt ?? Infinity) - (b.finishedAt ?? Infinity) || b.leg - a.leg || (b.sub || 0) - (a.sub || 0) || a.dist - b.dist,
+      );
 
   /** Is boat b lifted (+) or headed (−) compared with the recent average wind, in degrees? */
   sim.liftOf = (b) => -b.tack * angleDiff(b.wind.dir, b.avgDir);

@@ -1,18 +1,18 @@
 /* global L */
 // Sim tab: plays out lesson scenarios on the Race-tab course with a fleet of
 // computer boats (one per strategy) and, optionally, a boat you steer yourself.
-import { createSim, courseGeometry, SCENARIOS, STRATEGIES } from './sim.js';
+import { createSim, courseGeometry, SCENARIOS, STRATEGIES, RACE_FLEET } from './sim.js';
 import { BOAT_PRESETS } from './race.js';
 
 const esc = (s) => String(s ?? '').replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' })[c]);
 const clock = (min) => {
-  const s = Math.max(0, Math.round(min * 60));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const s = Math.round(Math.abs(min) * 60);
+  return `${min < -1 / 120 ? '−' : ''}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 const ARROW = '<svg viewBox="-10 -10 20 20" width="100%" height="100%"><path d="M0,-9 L6,0 L2,0 L2,9 L-2,9 L-2,0 L-6,0 Z"/></svg>';
 const HULL = '<svg viewBox="-10 -14 20 28" width="18" height="26"><path d="M0,-13 C6,-5 6,6 4,12 L-4,12 C-6,6 -6,-5 0,-13 Z" fill="var(--c)" stroke="#fff" stroke-width="2"/></svg>';
 const windColour = (kn) => (kn < 4 ? '#b8c7d6' : kn < 7 ? '#8ecae6' : kn < 10 ? '#52b788' : kn < 13 ? '#ffd166' : kn < 17 ? '#f8961e' : '#e63946');
-const NEXT_LABEL = { GATE: 'gate', FINISH: 'finish', START: 'start' };
+const NEXT_LABEL = { GATE: 'gate', FINISH: 'finish', START: 'start line' };
 
 export function initSim({ map, store, toast, race }) {
   const $ = (id) => document.getElementById(id);
@@ -34,15 +34,24 @@ export function initSim({ map, store, toast, race }) {
   for (const [k, p] of Object.entries(BOAT_PRESETS)) $('sim-boat').add(new Option(p.label, k));
   $('sim-boat').value = store.get('simBoat', 'dinghy');
   const fleetBox = $('sim-fleet');
-  const savedFleet = store.get('simFleet', ['left', 'right', 'middle', 'shifts', 'pressure', 'user']);
-  fleetBox.innerHTML = Object.entries(STRATEGIES)
-    .map(
-      ([id, s]) =>
-        `<label class="check"><input type="checkbox" value="${id}" ${savedFleet.includes(id) ? 'checked' : ''}>
-         <span class="sim-dot" style="background:${s.color}">${esc(s.short)}</span> ${id === 'user' ? '<b>Sail a boat yourself</b>' : esc(s.label)}<small class="muted"> — ${esc(s.tip)}</small></label>`,
-    )
-    .join('');
+  // Boats left out by the teacher (remembered); each lesson has its own fleet.
+  let fleetOff = store.get('simFleetOff', []);
+  function fillFleet(sc) {
+    const ids = [...(sc.fleet ?? RACE_FLEET), 'user'];
+    fleetBox.innerHTML = ids
+      .map((id) => {
+        const st = STRATEGIES[id];
+        return `<label class="check"><input type="checkbox" value="${id}" ${fleetOff.includes(id) ? '' : 'checked'}>
+         <span class="sim-dot" style="background:${st.color}">${esc(st.short)}</span> ${id === 'user' ? '<b>Sail a boat yourself</b>' : esc(st.label)}<small class="muted"> — ${esc(st.tip)}</small></label>`;
+      })
+      .join('');
+  }
   const fleet = () => [...fleetBox.querySelectorAll('input:checked')].map((i) => i.value);
+  $('sim-shadow').checked = store.get('simShadow', true);
+  $('sim-shadow').addEventListener('change', () => {
+    store.set('simShadow', $('sim-shadow').checked);
+    reset();
+  });
 
   const customFields = {
     'sim-c-kn': ['wind', 'kn'],
@@ -81,6 +90,10 @@ export function initSim({ map, store, toast, race }) {
     const sc = SCENARIOS.find((s) => s.id === $('sim-scenario').value) ?? SCENARIOS[0];
     $('sim-intro').innerHTML = `<p>${esc(sc.intro)}</p><p class="sim-watch"><b>Watch for:</b> ${esc(sc.watch)}</p>`;
     $('sim-custom').hidden = !sc.custom;
+    if (fleetBox.dataset.sc !== sc.id) {
+      fillFleet(sc);
+      fleetBox.dataset.sc = sc.id;
+    }
     return sc;
   }
 
@@ -92,8 +105,11 @@ export function initSim({ map, store, toast, race }) {
     store.set('simBoat', $('sim-boat').value);
     reset();
   });
-  fleetBox.addEventListener('change', () => {
-    store.set('simFleet', fleet());
+  fleetBox.addEventListener('change', (e) => {
+    const id = e.target.value;
+    fleetOff = fleetOff.filter((x) => x !== id);
+    if (!e.target.checked) fleetOff.push(id);
+    store.set('simFleetOff', fleetOff);
     reset();
   });
   $('sim-speed').value = String(store.get('simSpeed', 10));
@@ -106,7 +122,15 @@ export function initSim({ map, store, toast, race }) {
     pause();
     draw(true);
   });
-  $('sim-tack').addEventListener('click', () => sim?.tack('user'));
+  // One big button: GO before the start, then TACK / GYBE.
+  const userAction = () => {
+    const me = sim?.boats.find((b) => b.strategy === 'user');
+    if (!me) return;
+    if (me.leg === 0 && !me.go) sim.go('user');
+    else sim.tack('user');
+    if (!playing && !sim.done) play();
+  };
+  $('sim-tack').addEventListener('click', userAction);
   $('sim-lay').addEventListener('click', () => {
     const c = map.getCenter();
     race.createTrainingCourse({ lat: c.lat, lon: c.lng }, Number($('rc-twd').value) || 0);
@@ -117,7 +141,7 @@ export function initSim({ map, store, toast, race }) {
     if (!active || !sim || e.target.matches('input, select, textarea')) return;
     if (e.code === 'Space' || e.key === 't') {
       e.preventDefault();
-      sim.tack('user');
+      userAction();
     }
   });
 
@@ -166,7 +190,7 @@ export function initSim({ map, store, toast, race }) {
     }
     geom = courseGeometry(course);
     simKey = courseKey(course);
-    sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f });
+    sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked });
     buildView();
     draw(true);
     $('sim-play').textContent = '▶ Start';
@@ -185,7 +209,7 @@ export function initSim({ map, store, toast, race }) {
 
   function buildView() {
     const W = geom.W;
-    view = { arrows: [], currents: [], puffs: [], boats: new Map(), front: null };
+    view = { arrows: [], currents: [], puffs: [], boats: new Map(), front: null, shadows: new Map() };
     // wind grid
     const cols = 7;
     const rows = 8;
@@ -210,6 +234,7 @@ export function initSim({ map, store, toast, race }) {
       view.puffs.push(L.circle([0, 0], { radius: 10, stroke: false, fillColor: '#0b3d91', fillOpacity: 0.28, interactive: false }).addTo(layer));
     if (sim.scenario.wind.breeze) view.front = L.polyline([], { color: '#fff', weight: 2, dashArray: '8 6', opacity: 0.9, interactive: false }).addTo(layer);
     for (const b of sim.boats) {
+      view.shadows.set(b.id, L.polygon([], { stroke: false, fillColor: '#0a1a2a', fillOpacity: 0.22, interactive: false }).addTo(layer));
       const trail = L.polyline([], { color: b.color, weight: 2, opacity: 0.75, interactive: false }).addTo(layer);
       const m = L.marker(toLL(b), {
         keyboard: false,
@@ -237,6 +262,12 @@ export function initSim({ map, store, toast, race }) {
         v.n = b.trail.length;
       }
     }
+    const live = new Set();
+    for (const sh of sim.shadows()) {
+      view.shadows.get(sh.id)?.setLatLngs(sh.pts.map(toLL));
+      live.add(sh.id);
+    }
+    for (const [id, poly] of view.shadows) if (!live.has(id)) poly.setLatLngs([]);
     for (const [i, p] of sim.puffs().entries()) {
       view.puffs[i].setLatLng(toLL(p));
       view.puffs[i].setRadius(p.r * 1852);
@@ -274,6 +305,7 @@ export function initSim({ map, store, toast, race }) {
 
   // ------------------------------------------------------------------ panel
   const nextName = (b) => {
+    if (b.ocs) return 'OCS — back!';
     const id = geom.sequence[b.leg];
     return NEXT_LABEL[id] ?? `mark ${geom.marks[id]?.name ?? id}`;
   };
@@ -281,26 +313,53 @@ export function initSim({ map, store, toast, race }) {
   function board() {
     $('sim-clock').textContent = clock(sim.t);
     const rank = sim.ranking();
-    $('sim-board').innerHTML = `<table class="rc-tbl sim-tbl"><thead><tr><th></th><th>Boat</th><th>Next</th><th>m</th><th>kn</th><th>Tacks</th></tr></thead><tbody>${rank
+    const startLesson = !!sim.scenario.prestartMin;
+    const startCell = (b) => (b.wasOcs && b.startedAt == null ? 'OCS' : b.startedAt == null ? '—' : `+${clock(b.startedAt)}${b.wasOcs ? ' OCS' : ''}`);
+    $('sim-board').innerHTML = `<table class="rc-tbl sim-tbl"><thead><tr><th></th><th>Boat</th><th>Next</th><th>m</th><th>kn</th>${startLesson ? '<th>Start</th>' : ''}<th>Tacks</th></tr></thead><tbody>${rank
       .map(
-        (b, i) => `<tr${b.strategy === 'user' ? ' class="sim-me"' : ''}><td>${i + 1}</td><td><span class="sim-dot" style="background:${b.color}">${esc(b.short)}</span> ${esc(b.label)}</td>
+        (b, i) => `<tr${b.strategy === 'user' ? ' class="sim-me"' : ''}><td>${i + 1}</td><td><span class="sim-dot" style="background:${b.color}">${esc(b.short)}</span> ${esc(b.label)}${b.shadowLoss > 0.08 && b.finishedAt == null ? ' <span title="In another boat\'s wind shadow">💨</span>' : ''}</td>
         <td>${b.finishedAt != null ? `🏁 ${clock(b.finishedAt)}` : esc(nextName(b))}</td><td>${b.finishedAt != null ? '' : Math.round(b.dist * 1852)}</td>
-        <td>${b.finishedAt != null ? '' : (b.sog ?? 0).toFixed(1)}</td><td>${b.tacks}</td></tr>`,
+        <td>${b.finishedAt != null ? '' : (b.sog ?? 0).toFixed(1)}</td>${startLesson ? `<td>${startCell(b)}</td>` : ''}<td>${b.tacks}</td></tr>`,
       )
       .join('')}</tbody></table>`;
 
     const me = sim.boats.find((b) => b.strategy === 'user');
     $('sim-you').hidden = !me;
-    if (me) {
-      const lift = sim.liftOf(me);
-      const shift = Math.abs(lift) < 2 ? 'steady' : lift > 0 ? `<span class="sim-lift">lifted ${Math.round(lift)}°</span>` : `<span class="sim-header">headed ${Math.round(-lift)}° — tack?</span>`;
+    if (me && me.leg === 0 && me.finishedAt == null) {
+      // Before (and just after) the gun: time and distance to the line.
+      const li = sim.lineInfo(me);
+      const left = -sim.t; // minutes to the gun
+      $('sim-tack').textContent = me.go ? 'TACK' : 'GO!';
+      $('sim-tack').disabled = me.go;
+      const spare = left - li.minutes;
+      $('sim-you-info').innerHTML = me.ocs
+        ? '<span class="sim-header">Over the line early (OCS)! Going back to start again…</span>'
+        : sim.t < 0
+          ? `Gun in <b>${clock(left)}</b> · ${Math.round(Math.max(0, li.below) * 1852)} m below the line<br>
+             At full speed you reach the line in <b>${clock(li.minutes)}</b><br>
+             ${me.go ? 'Going!' : spare > 0.02 ? `<span class="sim-lift">Time to burn: ${clock(spare)}</span> — press GO when it reaches 0:00` : '<span class="sim-header">GO now!</span>'}`
+          : me.go
+            ? `Gun! ${Math.round(Math.max(0, li.below) * 1852)} m to the line`
+            : '<span class="sim-header">The gun has gone — GO!</span>';
+      if (me.shadowLoss > 0.08) $('sim-you-info').innerHTML += `<br><span class="sim-header">Bad air: ${Math.round(me.shadowLoss * 100)}% less wind</span>`;
+    } else if (me) {
+      // Downwind it is the other way round: a shift that lifts you upwind sends you away from the mark.
+      const down = me.mode === 'down';
+      const lift = down ? -sim.liftOf(me) : sim.liftOf(me);
+      const shift =
+        Math.abs(lift) < 2
+          ? 'steady'
+          : lift > 0
+            ? `<span class="sim-lift">${down ? 'good shift' : 'lifted'} ${Math.round(lift)}°</span>`
+            : `<span class="sim-header">${down ? 'bad shift' : 'headed'} ${Math.round(-lift)}° — ${down ? 'gybe' : 'tack'}?</span>`;
       $('sim-tack').textContent = me.mode === 'down' ? 'GYBE' : 'TACK';
       $('sim-tack').disabled = me.finishedAt != null || me.mode === 'reach';
       $('sim-you-info').innerHTML =
         me.finishedAt != null
           ? `Finished in <b>${clock(me.finishedAt)}</b>, place ${rank.indexOf(me) + 1} of ${rank.length}`
           : `${me.tack > 0 ? 'Port' : 'Starboard'} ${me.mode === 'up' ? 'tack' : me.mode === 'down' ? 'gybe' : 'reach'} · <b>${(me.sog ?? 0).toFixed(1)} kn</b><br>
-             Wind ${Math.round(me.wind.kn)} kn, ${me.mode === 'reach' ? '' : shift}<br>Next: ${esc(nextName(me))}, ${Math.round(me.dist * 1852)} m`;
+             Wind ${Math.round(me.wind.kn)} kn${me.mode === 'reach' ? '' : `, ${shift}`}<br>Next: ${esc(nextName(me))}, ${Math.round(me.dist * 1852)} m
+             ${me.shadowLoss > 0.08 ? `<br><span class="sim-header">Bad air: ${Math.round(me.shadowLoss * 100)}% less wind — tack for clear air?</span>` : ''}`;
     }
 
     const finished = sim.done || (sim.boats.every((b) => b.finishedAt != null || b.strategy === 'user') && userDone());
@@ -311,7 +370,7 @@ export function initSim({ map, store, toast, race }) {
       const last = done[done.length - 1];
       const gap = first && last && first !== last ? Math.round((last.finishedAt - first.finishedAt) * 60) : 0;
       $('sim-debrief').innerHTML = `<h3>Debrief</h3>
-        ${first ? `<p><b style="color:${first.color}">${esc(first.label)}</b> won${gap ? `, ${Math.floor(gap / 60)} min ${gap % 60} s ahead of the last boat` : ''}. ${esc(first.tip)}</p>` : ''}
+        ${first ? `<p><b style="color:${first.color}">${esc(first.label)}</b> ${first.strategy === 'user' ? (startLesson ? 'were first to the windward mark' : 'won') : startLesson ? 'was first to the windward mark' : 'won'}${gap ? `, ${Math.floor(gap / 60)} min ${gap % 60} s ahead of the last boat` : ''}. ${esc(first.tip)}</p>` : ''}
         <p>${esc(sim.scenario.lesson)}</p>
         <p class="muted small">Press Reset to sail it again — the wind does exactly the same, so you can try a different plan.</p>`;
     }
