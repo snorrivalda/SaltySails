@@ -792,3 +792,31 @@ label.check input { width: 22px; min-height: 22px; height: 22px; flex: none; acc
 .rc-mark.gate { background: #ff9e00; }
 .rc-wind { position: absolute; font-size: 30px; color: #fff; text-shadow: 0 0 4px #000; pointer-events: none; }
 .rc-wind-l { position: absolute; transform: translate(-50%, 18px); white-space: nowrap; font: 600 12px system-ui, sans-serif; color: #fff; text-shadow: 0 0 3px #000; pointer-events: none; }
+
+/* ---------------------------------------------------------------- Sim */
+.sim-intro p { margin: 6px 0; font-size: 14px; }
+.sim-watch { background: var(--panel-2); border-radius: 8px; padding: 6px 10px; }
+.sim-controls { align-items: center; }
+.sim-controls select { width: auto; flex: none; }
+.sim-clock { margin-left: auto; font: 700 22px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.sim-you { display: flex; gap: 12px; align-items: center; margin: 8px 0; }
+.sim-tack { flex: none; min-width: 110px; min-height: 64px; font-size: 20px; font-weight: 800; background: #ff006e; border-color: #ff006e; color: #fff; }
+.sim-tack:disabled { opacity: 0.4; }
+.sim-lift { color: var(--ok); font-weight: 700; }
+.sim-header { color: #ff8fa3; font-weight: 700; }
+.sim-tbl tr.sim-me td { background: rgba(255, 0, 110, 0.15); }
+.sim-dot { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font: 700 10px/1 system-ui, sans-serif; color: #000; vertical-align: middle; }
+.sim-fleet label.check { align-items: flex-start; }
+.sim-fleet small { display: inline; }
+.sim-debrief { background: var(--panel-2); border-left: 4px solid var(--ok); border-radius: 8px; padding: 4px 12px; margin-top: 10px; }
+.sim-debrief h3 { margin: 8px 0 4px; }
+.sim-wa, .sim-ca { position: absolute; pointer-events: none; filter: drop-shadow(0 0 1px #000a); }
+.sim-wa b, .sim-ca b { position: absolute; left: 50%; top: 50%; margin: -7px 0 0 -10px; width: 20px; text-align: center; font: 700 10px/14px system-ui, sans-serif; color: #fff; text-shadow: 0 0 3px #000; }
+.sim-wa b { display: none; }
+.sim-ca { width: 30px; height: 30px; fill: #1d4ed8; stroke: #fff; stroke-width: 1.2; }
+.sim-ca b { display: block; background: #1d4ed8; border-radius: 6px; width: 24px; margin: -7px 0 0 -12px; }
+.sim-boat { position: absolute; width: 18px; height: 26px; filter: drop-shadow(0 1px 2px #000a); }
+.sim-boat svg { display: block; }
+.sim-bl { position: absolute; transform: translate(8px, -22px); border-radius: 8px; padding: 0 4px; font: 700 10px/14px system-ui, sans-serif; color: #000; border: 1px solid #fff; }
+.sim-key { color: var(--muted); line-height: 1.8; }
+.sim-key span { display: inline-block; padding: 0 5px; margin: 0 1px; border-radius: 4px; color: #000; font-weight: 600; }

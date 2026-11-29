@@ -29,6 +29,7 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
   let boat = { ...BOAT_PRESETS.sportboat, ...store.get('raceBoat', {}) };
   let startAt = store.get('raceStartAt', null); // countdown target (ms)
   const layer = L.layerGroup();
+  let simMode = false;
   const save = () => {
     store.set('raceCourses', courses);
     store.set('raceActive', course?.id ?? null);
@@ -261,7 +262,7 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
     L.polyline([ll(m.SB), ll(m.SP)], { color: '#2ec27e', weight: 3, interactive: false }).addTo(layer);
     L.polyline([ll(m.FB), ll(m.FP)], { color: '#4cc9f0', weight: 3, dashArray: '2 4', interactive: false }).addTo(layer);
     // laylines at each mark rounded after a beat (upwind) or a run (downwind)
-    if ($('rc-laylines').checked) {
+    if ($('rc-laylines').checked && !simMode) {
       const legs = analyseCourse(course, boat, course.twd, course.current);
       const done = new Set();
       for (const l of legs) {
@@ -274,15 +275,16 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
         }
       }
     }
-    // wind arrow above the start
     // wind arrow beside the middle of the first leg, clear of the start area
+    // (the simulator draws its own wind field instead)
     const s = pointOf(course, 'START');
     const first = pointOf(course, course.sequence[1] ?? 'FINISH');
     const mid = { lat: (s.lat + first.lat) / 2, lon: (s.lon + first.lon) / 2 };
-    L.marker(ll(destination(mid, norm360(course.twd + 90), 0.2)), {
-      interactive: false,
-      icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="rc-wind" style="transform:translate(-50%,-50%) rotate(${course.twd + 180}deg)">⬆</div><div class="rc-wind-l">${r0(course.twd)}°${course.tws ? ` ${course.tws} kn` : ''}</div>` }),
-    }).addTo(layer);
+    if (!simMode)
+      L.marker(ll(destination(mid, norm360(course.twd + 90), 0.2)), {
+        interactive: false,
+        icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="rc-wind" style="transform:translate(-50%,-50%) rotate(${course.twd + 180}deg)">⬆</div><div class="rc-wind-l">${r0(course.twd)}°${course.tws ? ` ${course.tws} kn` : ''}</div>` }),
+      }).addTo(layer);
     // draggable marks
     for (const [id, mk] of Object.entries(m)) {
       const marker = L.marker(ll(mk), {
@@ -375,5 +377,26 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
   render();
   runTimer();
 
-  return { layer, render };
+  return {
+    layer,
+    render,
+    getCourse: () => course,
+    getBoat: () => ({ ...boat }),
+    /** A short windward–leeward course for training, laid at `centre`. */
+    createTrainingCourse(centre, twd = 0) {
+      const c = buildCourse({ type: 'wl', committee: centre, twd: norm360(twd), legNm: 0.5, lineM: 100, laps: 2 });
+      course = { ...c, id: Math.random().toString(36).slice(2, 9), name: 'Training course', tws: null, current: null, startTime: Date.now() };
+      courses.push(course);
+      save();
+      syncForm();
+      if (!map.hasLayer(layer)) layer.addTo(map);
+      render();
+      return course;
+    },
+    /** Re-draw the course without laylines etc. while the simulator runs. */
+    setSimMode(on) {
+      simMode = on;
+      render();
+    },
+  };
 }
