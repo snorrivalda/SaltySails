@@ -1032,7 +1032,7 @@ $('log-form').addEventListener('submit', (e) => {
 });
 $('log-export').addEventListener('click', () => {
   const body = [...state.log].reverse().map(logLine).join('\n');
-  download(`sar-log-${stamp()}.txt`, `SaltySails incident log (times local)\n\n${body}\n`, 'text/plain');
+  download(`log-${stamp()}.txt`, `SaltySails log (times local)\n\n${body}\n`, 'text/plain');
 });
 $('log-clear').addEventListener('click', () => {
   if (!confirm('Clear the whole incident log?')) return;
@@ -1095,6 +1095,24 @@ renderLog();
 renderTrackStats();
 renderFix();
 updateNav();
+// SAR mode: search patterns, drift and the Coast Guard AIS feed are only shown
+// to rescue crews who switch it on (Nav → Settings, or open the app with ?sar=1).
+const sarParam = new URLSearchParams(location.search).get('sar');
+if (sarParam === '1' || sarParam === '0') store.set('sarMode', sarParam === '1');
+function setSarMode(on) {
+  document.body.classList.toggle('sar', on);
+  $('sar-mode').checked = on;
+  store.set('sarMode', on);
+  document.title = on ? 'SaltySails SAR' : 'SaltySails';
+  const tab = store.get('tab', 'nav');
+  if (!on && (tab === 'search' || tab === 'drift')) selectTab('nav');
+}
+$('sar-mode').addEventListener('change', (e) => {
+  setSarMode(e.target.checked);
+  toast(e.target.checked ? 'SAR mode on: Search and Drift tabs added' : 'SAR mode off');
+});
+setSarMode(store.get('sarMode', false));
+
 selectTab(store.get('tab', 'nav'));
 
 if ('serviceWorker' in navigator) {

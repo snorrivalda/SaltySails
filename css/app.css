@@ -820,3 +820,7 @@ label.check input { width: 22px; min-height: 22px; height: 22px; flex: none; acc
 .sim-bl { position: absolute; transform: translate(8px, -22px); border-radius: 8px; padding: 0 4px; font: 700 10px/14px system-ui, sans-serif; color: #000; border: 1px solid #fff; }
 .sim-key { color: var(--muted); line-height: 1.8; }
 .sim-key span { display: inline-block; padding: 0 5px; margin: 0 1px; border-radius: 4px; color: #000; font-weight: 600; }
+
+/* SAR mode: SAR-only controls are hidden unless body.sar */
+body:not(.sar) [data-sar] { display: none !important; }
+.settings { margin-top: 16px; }

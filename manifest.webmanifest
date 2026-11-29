@@ -1,7 +1,7 @@
 {
-  "name": "SaltySails SAR Navigator",
+  "name": "SaltySails",
   "short_name": "SaltySails",
-  "description": "Offline-capable navigation for maritime search and rescue around Iceland.",
+  "description": "Sailing and navigation around Iceland: charts, tides, weather, AIS, race planning and a tactics simulator. Optional SAR mode for rescue crews.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
