@@ -269,12 +269,13 @@ export const CURRENT_PRESETS = {
 
 export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true, current = null, you = null }) {
   // An added current replaces the lesson's own: { preset: 'foul'|'fair'|'left'|'right', kn, sideKn }.
-  const sc =
+  const sc0 =
     current && CURRENT_PRESETS[current.preset]
       ? { ...scenario, current: { set: CURRENT_PRESETS[current.preset].set, kn: current.kn, sideKn: current.sideKn || 0, turnMin: null } }
       : current && current.preset === 'none'
         ? { ...scenario, current: null }
         : scenario;
+  const sc = sc0;
   const W = geom.W;
   const rnd = mulberry32(sc.seed ?? 1);
 

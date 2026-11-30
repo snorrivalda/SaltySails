@@ -5,6 +5,8 @@ import {
   angleDiff,
   BOAT_PRESETS,
   buildCourse,
+  rotateCourse,
+  courseAxis,
   pointOf,
   legKind,
   legEstimate,
@@ -158,4 +160,22 @@ test('countdown sync and format', () => {
   assert.equal(formatCountdown(299.6), '5:00');
   assert.equal(formatCountdown(65), '1:05');
   assert.equal(formatCountdown(-12), '+0:12');
+});
+
+test('rotating a course turns it about the start line and keeps its shape', () => {
+  const committee = { lat: 64.15, lon: -21.95 };
+  for (const type of ['training', 'wl', 'triangle']) {
+    const c = buildCourse({ type, committee, twd: 230, legNm: 0.2, lineM: 30 });
+    assert.ok(Math.abs(angleDiff(courseAxis(c), 230)) < 0.5, `${type} laid to the wind`);
+    const r = rotateCourse(c, 275);
+    assert.equal(r.twd, 275);
+    assert.ok(Math.abs(angleDiff(courseAxis(r), 275)) < 0.5, `${type} turned to the new wind`);
+    const s0 = pointOf(c, 'START');
+    const s1 = pointOf(r, 'START');
+    assert.ok(distanceNm(s0, s1) < 1e-4, 'start line stays put');
+    const ids = Object.keys(c.marks);
+    for (const a of ids)
+      for (const b of ids) assert.ok(Math.abs(distanceNm(c.marks[a], c.marks[b]) - distanceNm(r.marks[a], r.marks[b])) < 1e-4, `${type} ${a}-${b} distance kept`);
+    assert.equal(c.twd, 230, 'original untouched');
+  }
 });

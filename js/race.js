@@ -175,6 +175,24 @@ export function pointOf(course, id) {
   if (GATES[id]) return mid(m[GATES[id][0]], m[GATES[id][1]]);
   return m[id];
 }
+/** Bearing the course is laid along: from the start line's middle to the first mark. */
+export const courseAxis = (course) => bearing(pointOf(course, 'START'), pointOf(course, course.sequence[1] ?? 'FINISH'));
+
+/**
+ * Turn the whole course, keeping its shape, about the middle of the start line so
+ * the first mark lies straight upwind of `twd`. Returns a new course with the
+ * marks moved and `twd` set; `pivot` defaults to the start line's middle.
+ */
+export function rotateCourse(course, twd, pivot = pointOf(course, 'START')) {
+  const turn = norm360(twd) - courseAxis(course);
+  const marks = {};
+  for (const [id, m] of Object.entries(course.marks)) {
+    const d = distanceNm(pivot, m);
+    marks[id] = d < 1e-9 ? { ...m } : { ...m, ...destination(pivot, norm360(bearing(pivot, m) + turn), d) };
+  }
+  return { ...course, marks, twd: norm360(twd) };
+}
+
 export const labelOf = (course, id) =>
   id === 'START' ? 'Start' : id === 'FINISH' ? 'Finish' : id === 'SP' ? 'Pin (bottom mark)' : id === 'GATE' ? 'Gate 4s/4p' : id === 'TOPGATE' ? 'Gate 1s/1p' : course.marks[id]?.name ?? id;
 

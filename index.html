@@ -192,8 +192,8 @@
           <label>Name <input id="rc-name" placeholder="e.g. Faxaflói race 1" autocomplete="off"></label>
           <label>Course
             <select id="rc-type">
+              <option value="training" selected>Training (one top mark, start = finish)</option>
               <option value="wl">Windward–leeward</option>
-              <option value="training">Training (one top mark, start = finish)</option>
               <option value="triangle">Triangle (Olympic)</option>
               <option value="custom">Custom (add marks)</option>
             </select></label>
@@ -203,8 +203,8 @@
               <option value="own">My position</option>
               <option value="pick">Tap on chart</option>
             </select></label>
-          <label>Beat length NM <input id="rc-leg" type="number" min="0.1" step="0.1" value="1"></label>
-          <label>Start line m <input id="rc-line" type="number" min="20" step="10" value="150"></label>
+          <label>Beat length NM <input id="rc-leg" type="number" min="0.1" step="0.1" value="0.2"></label>
+          <label>Start line m <input id="rc-line" type="number" min="20" step="10" value="30"></label>
           <label>Laps <input id="rc-laps" type="number" min="1" step="1" value="2"></label>
         </div>
         <label class="check" id="rc-topgate-row"><input type="checkbox" id="rc-topgate"> Windward gate (1s/1p) instead of a single windward mark</label>
@@ -228,6 +228,7 @@
         <div class="row">
           <button id="rc-relay" title="Move marks so the course is square to the wind entered above">Re-lay to wind</button>
           <button id="rc-move" title="Tap the chart to move the whole course there (or drag ✥ on the chart)">✥ Move course</button>
+          <button id="rc-rotate" title="Turn the whole course about the start line to the wind entered above (or drag ⟳ on the chart)">⟳ Rotate to wind</button>
           <button id="rc-addmark">＋ Mark</button>
           <label class="check"><input type="checkbox" id="rc-laylines"> Laylines</label>
         </div>

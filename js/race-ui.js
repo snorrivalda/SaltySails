@@ -13,6 +13,8 @@ import {
   secondsToStart,
   syncToMinute,
   formatCountdown,
+  rotateCourse,
+  courseAxis,
 } from './race.js';
 import { destination, formatPosition, toGpx, norm360, bearing, distanceNm } from './geo.js';
 
@@ -97,8 +99,8 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
       type: $('rc-type').value,
       committee,
       twd: norm360(twd),
-      legNm: Number($('rc-leg').value) || 1,
-      lineM: Number($('rc-line').value) || 150,
+      legNm: Number($('rc-leg').value) || 0.2,
+      lineM: Number($('rc-line').value) || 30,
       laps: Math.max(1, Math.round(Number($('rc-laps').value) || 2)),
       topGate: $('rc-topgate').checked,
     });
@@ -192,8 +194,8 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
       type: course.type,
       committee: course.marks.SB,
       twd: course.twd,
-      legNm: Number($('rc-leg').value) || 1,
-      lineM: Number($('rc-line').value) || 150,
+      legNm: Number($('rc-leg').value) || 0.2,
+      lineM: Number($('rc-line').value) || 30,
       laps: Math.max(1, Math.round(Number($('rc-laps').value) || 2)),
       topGate: course.type === 'wl' ? $('rc-topgate').checked : false,
     });
@@ -207,6 +209,17 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
     if (!course) return;
     toast('Tap the chart where the middle of the course should go');
     pickPoint((p) => moveCourse(p));
+  });
+  $('rc-rotate').addEventListener('click', () => {
+    if (!course) return;
+    let twd = Number($('rc-twd').value);
+    if (!Number.isFinite(twd) || Math.abs(angleOff(courseAxis(course), twd)) < 1) {
+      const ans = prompt('New wind direction (°T, from)', String(Math.round(courseAxis(course))));
+      if (ans === null) return;
+      twd = Number(ans);
+      if (!Number.isFinite(twd)) return toast('Enter the wind direction in degrees');
+    }
+    turnCourse(twd);
   });
   $('rc-addmark').addEventListener('click', () => {
     if (!course) return toast('Create a course first');
@@ -340,7 +353,42 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
           moveCourse({ lat: p.lat, lon: p.lng });
         })
         .addTo(layer);
+    // handle to turn the course to a new wind: drag it round the start line
+    const pivot = pointOf(course, 'START');
+    const top = pointOf(course, course.sequence[1] ?? 'FINISH');
+    const axis = courseAxis(course);
+    const reach = distanceNm(pivot, top);
+    L.marker(ll(destination(pivot, axis, reach * 1.25 + 0.02)), {
+      draggable: true,
+      autoPan: true,
+      zIndexOffset: 500,
+      icon: L.divIcon({ className: '', iconSize: [0, 0], html: '<div class="rc-move rc-rot" title="Drag round to turn the course to a new wind">⟳</div>' }),
+    })
+      .bindTooltip('Drag round to turn the course to a new wind', { direction: 'top', offset: [0, -14] })
+      .on('drag', (e) => {
+        const p = e.target.getLatLng();
+        e.target.setTooltipContent(`Wind from ${Math.round(bearing(pivot, { lat: p.lat, lon: p.lng }))}°`).openTooltip();
+      })
+      .on('dragend', (e) => {
+        const p = e.target.getLatLng();
+        turnCourse(bearing(pivot, { lat: p.lat, lon: p.lng }));
+      })
+      .addTo(layer);
   }
+
+  /** Turn the whole course about the start line so the first mark is upwind of `twd`. */
+  function turnCourse(twd) {
+    const was = courseAxis(course);
+    const turned = rotateCourse(course, twd);
+    course.marks = turned.marks;
+    course.twd = turned.twd;
+    $('rc-twd').value = Math.round(course.twd);
+    save();
+    render();
+    const by = Math.round(angleOff(was, course.twd));
+    toast(by ? `Course turned ${Math.abs(by)}° ${by > 0 ? 'right' : 'left'} to ${Math.round(course.twd)}°` : `Course is already square to ${Math.round(course.twd)}°`);
+  }
+  const angleOff = (a, b) => ((((b - a) % 360) + 540) % 360) - 180;
 
   /** Middle of all the course's marks. */
   function courseCentre() {
