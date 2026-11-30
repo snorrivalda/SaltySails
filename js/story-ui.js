@@ -213,7 +213,7 @@ export function initStories({ map, store, race }) {
         }
         if (shown.current && run?.story.tide) {
           const paths = [[], [], []];
-          step(curPs, field.cu, field.cv, field.ck, 1.6, 50, paths, (kn) => (kn < 0.6 ? 0 : kn < 1.5 ? 1 : 2));
+          step(curPs, field.cu, field.cv, field.ck, 0.8, 100, paths, (kn) => (kn < 0.6 ? 0 : kn < 1.5 ? 1 : 2));
           const cols = ['rgba(29,78,216,0.45)', 'rgba(29,78,216,0.8)', 'rgba(10,40,160,1)'];
           ctx.lineWidth = 2.2;
           paths.forEach((pts, b) => {
