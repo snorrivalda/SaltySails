@@ -9,12 +9,12 @@ const clock = (min) => {
   const s = Math.round(Math.abs(min) * 60);
   return `${min < -1 / 120 ? '−' : ''}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
-const ARROW = '<svg viewBox="-10 -10 20 20" width="100%" height="100%"><path d="M0,-9 L6,0 L2,0 L2,9 L-2,9 L-2,0 L-6,0 Z"/></svg>';
-const HULL = '<svg viewBox="-10 -14 20 28" width="18" height="26"><path d="M0,-13 C6,-5 6,6 4,12 L-4,12 C-6,6 -6,-5 0,-13 Z" fill="var(--c)" stroke="#fff" stroke-width="2"/></svg>';
-const windColour = (kn) => (kn < 4 ? '#b8c7d6' : kn < 7 ? '#8ecae6' : kn < 10 ? '#52b788' : kn < 13 ? '#ffd166' : kn < 17 ? '#f8961e' : '#e63946');
+export const ARROW = '<svg viewBox="-10 -10 20 20" width="100%" height="100%"><path d="M0,-9 L6,0 L2,0 L2,9 L-2,9 L-2,0 L-6,0 Z"/></svg>';
+export const HULL = '<svg viewBox="-10 -14 20 28" width="18" height="26"><path d="M0,-13 C6,-5 6,6 4,12 L-4,12 C-6,6 -6,-5 0,-13 Z" fill="var(--c)" stroke="#fff" stroke-width="2"/></svg>';
+export const windColour = (kn) => (kn < 4 ? '#b8c7d6' : kn < 7 ? '#8ecae6' : kn < 10 ? '#52b788' : kn < 13 ? '#ffd166' : kn < 17 ? '#f8961e' : '#e63946');
 const NEXT_LABEL = { GATE: 'gate', FINISH: 'finish', START: 'start line' };
 
-export function initSim({ map, store, toast, race }) {
+export function initSim({ map, store, toast, race, stories }) {
   const $ = (id) => document.getElementById(id);
   const layer = L.layerGroup();
   let sim = null;
@@ -402,24 +402,52 @@ export function initSim({ map, store, toast, race }) {
 
   describe();
 
+  // Lessons (on the Race-tab course) or Stories (real passages on the chart).
+  let tabOn = false;
+  let mode = store.get('simMode', 'lessons');
+  function setLessons(on) {
+    if (on === active) return;
+    active = on;
+    if (on) {
+      race.setSimMode(true);
+      layer.addTo(map);
+      const course = race.getCourse();
+      // Start afresh if the course was changed on the Race tab since last time.
+      if (!sim || courseKey(course) !== simKey) reset();
+      if (course) fit();
+    } else {
+      pause();
+      map.removeLayer(layer);
+      race.setSimMode(false);
+    }
+  }
+  function setMode(m) {
+    mode = m;
+    store.set('simMode', m);
+    $('sim-mode-lessons').setAttribute('aria-pressed', String(m === 'lessons'));
+    $('sim-mode-stories').setAttribute('aria-pressed', String(m === 'stories'));
+    $('sim-lessons').hidden = m !== 'lessons';
+    $('sim-stories').hidden = m !== 'stories';
+    if (tabOn) {
+      // switch off the old mode first so its map layers go before the new ones come
+      if (m === 'lessons') stories?.setActive(false);
+      else setLessons(false);
+      setLessons(m === 'lessons');
+      stories?.setActive(m === 'stories');
+    }
+  }
+  $('sim-mode-lessons').addEventListener('click', () => setMode('lessons'));
+  $('sim-mode-stories').addEventListener('click', () => setMode('stories'));
+  setMode(mode);
+
   return {
     layer,
     /** Called when the Sim tab is shown or hidden. */
+    /** Called when the Sim tab is shown or hidden. */
     setActive(on) {
-      if (on === active) return;
-      active = on;
-      if (on) {
-        race.setSimMode(true);
-        layer.addTo(map);
-        const course = race.getCourse();
-        // Start afresh if the course was changed on the Race tab since last time.
-        if (!sim || courseKey(course) !== simKey) reset();
-        if (course) fit();
-      } else {
-        pause();
-        map.removeLayer(layer);
-        race.setSimMode(false);
-      }
+      tabOn = on;
+      setLessons(on && mode === 'lessons');
+      stories?.setActive(on && mode === 'stories');
     },
     toast,
   };

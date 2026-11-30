@@ -19,6 +19,7 @@ import { initWarnings } from './warnings-ui.js';
 import { initAis } from './ais-ui.js';
 import { initRace } from './race-ui.js';
 import { initSim } from './sim-ui.js';
+import { initStories } from './story-ui.js';
 
 // ---------------------------------------------------------------------------
 // Persistence (localStorage can be unavailable; never let that break the app)
@@ -330,7 +331,8 @@ const race = initRace({
 overlays['Race course'] = race.layer;
 
 // Tactics & weather simulator for teaching, on the Race-tab course.
-const sim = initSim({ map, store, toast: (...a) => toast(...a), race });
+const stories = initStories({ map, store, race });
+const sim = initSim({ map, store, toast: (...a) => toast(...a), race, stories });
 
 L.control.layers(baseLayers, overlays, { position: 'topright' }).addTo(map);
 L.control.scale({ imperial: false, metric: true, position: 'bottomleft' }).addTo(map);

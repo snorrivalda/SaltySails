@@ -239,55 +239,81 @@
 
     <!-- SIM -->
     <div class="panel" data-panel="sim" hidden>
-      <label>Lesson <select id="sim-scenario"></select></label>
-      <div id="sim-intro" class="sim-intro"></div>
-      <details id="sim-custom" hidden open>
-        <summary>Wind &amp; current</summary>
-        <div class="form-grid">
-          <label>Wind kn <input id="sim-c-kn" type="number" min="1" max="30" step="1"></label>
-          <label>Swings ±° <input id="sim-c-amp" type="number" min="0" max="30" step="1"></label>
-          <label>Swing every min <input id="sim-c-period" type="number" min="2" max="30" step="1"></label>
-          <label>Veers over race ° <input id="sim-c-trend" type="number" min="-60" max="60" step="5" title="Negative = backs"></label>
-          <label>Extra wind on right kn <input id="sim-c-side" type="number" min="-8" max="8" step="0.5" title="Negative = more on the left"></label>
-          <label>Gusts (number) <input id="sim-c-puffs" type="number" min="0" max="30" step="1"></label>
-          <label>Gust strength kn <input id="sim-c-puffkn" type="number" min="0" max="15" step="1"></label>
-          <label>Gust shift ° <input id="sim-c-puffdeg" type="number" min="-30" max="30" step="1"></label>
-          <label>Foul current kn <input id="sim-c-cur" type="number" min="0" max="3" step="0.1"></label>
-          <label>Extra current on right kn <input id="sim-c-curside" type="number" min="-2" max="2" step="0.1"></label>
-          <label>Tide turns at min <input id="sim-c-turn" type="number" min="1" max="120" step="1" placeholder="never"></label>
-        </div>
-      </details>
-      <div id="sim-nocourse" hidden>
-        <p>The simulator sails on the course from the Race tab. There is no course yet.</p>
-        <button id="sim-lay" class="primary">Lay a training course at the chart centre</button>
+      <div class="seg" role="group" aria-label="Simulator mode">
+        <button id="sim-mode-lessons" aria-pressed="true">Lessons</button>
+        <button id="sim-mode-stories" aria-pressed="false">Stories from Icelandic waters</button>
       </div>
-      <div id="sim-main">
+      <div id="sim-lessons">
+        <label>Lesson <select id="sim-scenario"></select></label>
+        <div id="sim-intro" class="sim-intro"></div>
+        <details id="sim-custom" hidden open>
+          <summary>Wind &amp; current</summary>
+          <div class="form-grid">
+            <label>Wind kn <input id="sim-c-kn" type="number" min="1" max="30" step="1"></label>
+            <label>Swings ±° <input id="sim-c-amp" type="number" min="0" max="30" step="1"></label>
+            <label>Swing every min <input id="sim-c-period" type="number" min="2" max="30" step="1"></label>
+            <label>Veers over race ° <input id="sim-c-trend" type="number" min="-60" max="60" step="5" title="Negative = backs"></label>
+            <label>Extra wind on right kn <input id="sim-c-side" type="number" min="-8" max="8" step="0.5" title="Negative = more on the left"></label>
+            <label>Gusts (number) <input id="sim-c-puffs" type="number" min="0" max="30" step="1"></label>
+            <label>Gust strength kn <input id="sim-c-puffkn" type="number" min="0" max="15" step="1"></label>
+            <label>Gust shift ° <input id="sim-c-puffdeg" type="number" min="-30" max="30" step="1"></label>
+            <label>Foul current kn <input id="sim-c-cur" type="number" min="0" max="3" step="0.1"></label>
+            <label>Extra current on right kn <input id="sim-c-curside" type="number" min="-2" max="2" step="0.1"></label>
+            <label>Tide turns at min <input id="sim-c-turn" type="number" min="1" max="120" step="1" placeholder="never"></label>
+          </div>
+        </details>
+        <div id="sim-nocourse" hidden>
+          <p>The simulator sails on the course from the Race tab. There is no course yet.</p>
+          <button id="sim-lay" class="primary">Lay a training course at the chart centre</button>
+        </div>
+        <div id="sim-main">
+          <div class="row sim-controls">
+            <button id="sim-play" class="primary">▶ Start</button>
+            <button id="sim-reset">⟲ Reset</button>
+            <select id="sim-speed" aria-label="Speed">
+              <option value="1">×1</option><option value="5">×5</option><option value="10">×10</option><option value="20">×20</option><option value="60">×60</option>
+            </select>
+            <button id="sim-skip" title="Sail the computer boats to the finish now">⏭</button>
+            <span id="sim-clock" class="sim-clock">0:00</span>
+          </div>
+          <div id="sim-you" class="sim-you" hidden>
+            <button id="sim-tack" class="sim-tack">TACK</button>
+            <div id="sim-you-info" class="small"></div>
+          </div>
+          <p class="sim-key small">Wind kn
+            <span style="background:#b8c7d6">&lt;4</span><span style="background:#8ecae6">4–7</span><span style="background:#52b788">7–10</span><span style="background:#ffd166">10–13</span><span style="background:#f8961e">13–17</span><span style="background:#e63946">17+</span>
+            · arrows point where the wind blows · dark patches = gusts · blue arrows = current · white dashes = sea-breeze front · grey cones = wind shadow · 💨 = in bad air</p>
+          <div id="sim-board"></div>
+          <div id="sim-debrief" class="sim-debrief" hidden></div>
+        </div>
+        <details>
+          <summary>Fleet &amp; boat</summary>
+          <label>Boat <select id="sim-boat"></select></label>
+          <label class="check"><input type="checkbox" id="sim-shadow"> <span><b>Wind shadow</b> — each boat takes wind from the boats close behind it (dark cones). Boats tack away to find clear air.</span></label>
+          <div id="sim-fleet" class="sim-fleet"></div>
+          <p class="muted small">A simple model for teaching, not a weather forecast: the wind and current are made up to show one effect at a time. Every boat has the same speed; only the decisions differ. Space bar or T works the big button on a keyboard. Marks are rounded to port (the right-hand gate mark, 4s, to starboard).</p>
+        </details>
+      </div>
+      <div id="sim-stories" hidden>
+        <label>Story <select id="st-story"></select></label>
+        <p id="st-intro" class="sim-intro"></p>
         <div class="row sim-controls">
-          <button id="sim-play" class="primary">▶ Start</button>
-          <button id="sim-reset">⟲ Reset</button>
-          <select id="sim-speed" aria-label="Speed">
-            <option value="1">×1</option><option value="5">×5</option><option value="10">×10</option><option value="20">×20</option><option value="60">×60</option>
+          <button id="st-play" class="primary">▶ Play</button>
+          <button id="st-restart" title="Back to the start">⏮</button>
+          <select id="st-speed" aria-label="Speed">
+            <option value="600">10 min / s</option><option value="1800">30 min / s</option><option value="3600">1 h / s</option><option value="10800">3 h / s</option>
           </select>
-          <button id="sim-skip" title="Sail the computer boats to the finish now">⏭</button>
-          <span id="sim-clock" class="sim-clock">0:00</span>
+          <span id="st-clock" class="sim-clock"></span>
         </div>
-        <div id="sim-you" class="sim-you" hidden>
-          <button id="sim-tack" class="sim-tack">TACK</button>
-          <div id="sim-you-info" class="small"></div>
-        </div>
+        <input id="st-time" type="range" min="0" max="0" value="0" aria-label="Time in the story">
+        <div id="st-chapter" class="st-chapter"></div>
+        <div id="st-boats"></div>
+        <label class="check"><input type="checkbox" id="st-pause"> Pause at each chapter</label>
         <p class="sim-key small">Wind kn
           <span style="background:#b8c7d6">&lt;4</span><span style="background:#8ecae6">4–7</span><span style="background:#52b788">7–10</span><span style="background:#ffd166">10–13</span><span style="background:#f8961e">13–17</span><span style="background:#e63946">17+</span>
-          · arrows point where the wind blows · dark patches = gusts · blue arrows = current · white dashes = sea-breeze front · grey cones = wind shadow · 💨 = in bad air</p>
-        <div id="sim-board"></div>
-        <div id="sim-debrief" class="sim-debrief" hidden></div>
+          · arrows point where the wind blows · blue arrows = tidal stream (kn) · red = rough water in the röst · dashed lines = the two routes</p>
+        <p class="muted small">An illustrative model to tell the story, not a forecast or a tidal-stream atlas: the wind, the sólfarsvindur and the stream in Reykjanesröst are simplified, and the timing is made up. For real passages use the forecasts, the tide tables and the sailing directions. Coastline: Landmælingar Íslands (simplified).</p>
       </div>
-      <details>
-        <summary>Fleet &amp; boat</summary>
-        <label>Boat <select id="sim-boat"></select></label>
-        <label class="check"><input type="checkbox" id="sim-shadow"> <span><b>Wind shadow</b> — each boat takes wind from the boats close behind it (dark cones). Boats tack away to find clear air.</span></label>
-        <div id="sim-fleet" class="sim-fleet"></div>
-        <p class="muted small">A simple model for teaching, not a weather forecast: the wind and current are made up to show one effect at a time. Every boat has the same speed; only the decisions differ. Space bar or T works the big button on a keyboard. Marks are rounded to port (the right-hand gate mark, 4s, to starboard).</p>
-      </details>
     </div>
 
     <!-- MARKS -->
