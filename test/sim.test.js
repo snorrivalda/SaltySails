@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCourse, BOAT_PRESETS } from '../js/race.js';
-import { createSim, courseGeometry, makeFrame, boatSpeed, SCENARIOS, RACE_FLEET } from '../js/sim.js';
+import { createSim, courseGeometry, makeFrame, boatSpeed, SCENARIOS, RACE_FLEET, recoverSec } from '../js/sim.js';
 
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} expected ${b} ± ${tol}, got ${a}`);
 const course = buildCourse({ type: 'wl', committee: { lat: 64.15, lon: -22 }, twd: 230, legNm: 0.6, lineM: 120, laps: 2 });
@@ -394,4 +394,25 @@ test('inshore effects: less wind in the lee of the land, recovering further out'
   assert.ok(at(0.3) > at(0.37) && at(0.1) > at(0.3), 'more wind further from the shore');
   const off = createSim({ scenario: sc, geom, boat: BOAT_PRESETS.optimist, fleet: ['left'], isLand });
   assert.equal(off.windAt(0.37, 0, 0).kn, 10, 'no land effect on the wind with inshore effects off');
+});
+
+test('tack efficiency: at 0% it takes about 5 minutes to get back on course and up to speed', () => {
+  assert.equal(recoverSec(0.5), 0, '50% is like the computer boats');
+  assert.equal(recoverSec(1), 0);
+  assert.ok(Math.abs(recoverSec(0) - 300) < 1);
+  assert.ok(recoverSec(0.25) > 30 && recoverSec(0.25) < recoverSec(0.1));
+  const sc = { ...scenario('custom'), wind: { kn: 8 } };
+  const long = courseGeometry(buildCourse({ type: 'wl', committee: { lat: 64.15, lon: -22 }, twd: 230, legNm: 1, lineM: 100, laps: 1 }));
+  const after = (eff, sec) => {
+    const sim = createSim({ scenario: sc, geom: long, boat: BOAT_PRESETS.optimist, fleet: ['user'], you: { tackEff: eff } });
+    const b = sim.boats[0];
+    sim.step(120);
+    sim.tack();
+    sim.step(sec);
+    return { speed: b.speed, recovering: b.recovering, twa: b.twa };
+  };
+  const full = after(0.5, 120).speed;
+  assert.ok(after(0, 120).recovering && after(0, 120).speed < 0.7 * full, 'still slow 2 minutes after the tack');
+  assert.ok(after(0, 60).twa > BOAT_PRESETS.optimist.tackTwa + 5, 'and sailing too low');
+  assert.ok(!after(0, 320).recovering && after(0, 320).speed > 0.97 * full, 'back on course and up to speed after about 5 minutes');
 });

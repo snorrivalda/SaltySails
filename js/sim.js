@@ -142,6 +142,16 @@ export const STRATEGIES = {
 /** Boats raced in a scenario unless it says otherwise. */
 export const RACE_FLEET = ['left', 'right', 'middle', 'shifts', 'pressure', 'current'];
 
+/**
+ * Your boat: extra time (s) after a tack or gybe to get back on course and up to
+ * speed, by efficiency 0–1. 50% and better: none beyond what the computer boats
+ * take; below that it grows to about 5 minutes at 0% (25%: about 1¼ min).
+ */
+export function recoverSec(eff) {
+  const e = clamp(eff, 0, 1);
+  return e >= 0.5 ? 0 : 300 * ((0.5 - e) / 0.5) ** 2;
+}
+
 /** Inshore version of a lesson: bigger shifts and pressure differences (strength 0–1). */
 export function amplify(sc, ins) {
   const w = sc.wind;
@@ -339,6 +349,7 @@ const LAND_LOOK_NM = 0.016; // …and at least ~30 m
 const LEE_NM = 0.35; // look this far upwind for land (wind shadow)
 const LEE_DECAY = 0.1; // the shadow fades over about this distance (NM)
 const SHORE_BEND_NM = 0.12; // the wind bends to the shoreline within this distance
+const RECOVER_OFF = 15; // ° off the best angle just after a tack/gybe, while recovering
 const MARK_ZONE = 0.03; // ~55 m: inside this boats just round the mark
 const SHORE_MIN = 0.4; // min between tacks off the shore (otherwise boats ping-pong in a bay) // min between layline tacks (no dithering on the layline)
 const SHADOW_LEN = 7; // wind shadow reaches this many boat lengths downwind
@@ -648,8 +659,10 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       autoLayline: !!autoLayline,
       tackKeep: 0.25 + 0.4 * t,
       tackDurK: 1.5 - t,
+      tackRecoverSec: recoverSec(t),
       gybeKeep: 0.25 + 0.4 * g,
       gybeDurK: 1.5 - g,
+      gybeRecoverSec: recoverSec(g),
       ...(Number.isFinite(hoistSec) ? { hoistSec: Math.max(0, hoistSec) } : {}),
     };
   }
@@ -820,6 +833,10 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     const gybe = b.mode === 'down';
     b.keep = gybe ? b.gybeKeep : b.tackKeep;
     b.maneuverUntil = sim.t + (((gybe ? boat.gybeSec : boat.tackSec) ?? TACK_SEC) * (gybe ? b.gybeDurK : b.tackDurK)) / 60;
+    // then getting back on course and up to speed (your boat: longer the less efficient)
+    const rec = (gybe ? b.gybeRecoverSec : b.tackRecoverSec) || 0;
+    b.recoverFrom = b.maneuverUntil;
+    b.recoverUntil = b.maneuverUntil + rec / 60;
     b.tacks += 1;
   }
 
@@ -1060,6 +1077,12 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
 
     // Land close ahead even so (a bay, an island upwind on both tacks, a mark course over
     // a point): steer along the shore — the nearest heading on this tack with sea room.
+    // Recovering from a tack or gybe: not yet back on the best angle (too low upwind,
+    // too high downwind), and the speed is still building.
+    const recF = b.recoverUntil > t ? clamp((t - b.recoverFrom) / (b.recoverUntil - b.recoverFrom), 0, 1) : 1;
+    b.recovering = t >= b.maneuverUntil && recF < 1;
+    if (b.recovering && (b.mode === 'up' || b.mode === 'down')) heading += b.tack * (b.mode === 'up' ? 1 : -1) * RECOVER_OFF * (1 - recF);
+
     if (isLand && b.leg > 0 && !atMark(b) && landAhead(b, heading)) {
       const side = Math.sign(angleDiff(heading, w.dir)) || b.tack;
       let found = null;
@@ -1086,7 +1109,8 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       b.hoistUntil = t + b.hoistSec / 60;
     }
     const hoisting = t < b.hoistUntil;
-    let tgtSpeed = luffing ? 0.3 : boatSpeed(b.twa, w.kn, boat) * (maneuver ? b.keep : 1) * (hoisting ? (boat.hoistLoss ?? 0.8) : 1);
+    const recovering = b.recovering ? b.keep + (1 - b.keep) * recF : 1;
+    let tgtSpeed = luffing ? 0.3 : boatSpeed(b.twa, w.kn, boat) * (maneuver ? b.keep : recovering) * (hoisting ? (boat.hoistLoss ?? 0.8) : 1);
     // Computer boats burn off spare seconds before the gun by easing the sails.
     if (b.leg === 0 && b.go && t < 0 && b.strategy !== 'user' && !b.ocs) {
       const full = Math.max(0.3, boatSpeed(boat.tackTwa, w.kn, boat));

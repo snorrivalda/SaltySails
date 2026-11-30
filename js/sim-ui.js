@@ -1,7 +1,7 @@
 /* global L */
 // Sim tab: plays out lesson scenarios on the Race-tab course with a fleet of
 // computer boats (one per strategy) and, optionally, a boat you steer yourself.
-import { createSim, courseGeometry, SCENARIOS, STRATEGIES, RACE_FLEET } from './sim.js';
+import { createSim, courseGeometry, SCENARIOS, STRATEGIES, RACE_FLEET, recoverSec } from './sim.js';
 import { BOAT_PRESETS } from './race.js';
 import { createFlowLayer } from './flow-layer.js';
 import { makeCoast, REGIONS } from './story.js';
@@ -193,9 +193,15 @@ export function initSim({ map, store, toast, race, stories }) {
     $('sim-hoist-label').textContent = key === '29er' ? 'Spinnaker hoist' : 'Bear away & ease sheets';
     if (boatChanged || $('sim-hoist').value === '') $('sim-hoist').value = you.hoist?.[key] ?? preset.hoistSec ?? 4;
     $('sim-eff').value = you.tackEff;
-    $('sim-eff-val').textContent = `${you.tackEff}%`;
+    $('sim-eff-val').textContent = effLabel(you.tackEff);
     $('sim-geff').value = you.gybeEff;
-    $('sim-geff-val').textContent = `${you.gybeEff}%`;
+    $('sim-geff-val').textContent = effLabel(you.gybeEff);
+  }
+  /** "25% · ~1¼ min to get back on course and up to speed" */
+  function effLabel(pct) {
+    const sec = recoverSec(pct / 100);
+    const when = pct > 50 ? 'quicker than the other boats' : pct === 50 ? 'same as the other boats' : sec < 90 ? `~${Math.round(sec / 5) * 5} s extra to get back on course and up to speed` : `~${(sec / 60).toFixed(1).replace(/\.0$/, '')} min extra to get back on course and up to speed`;
+    return `${pct}% · ${when}`;
   }
   function yourBoat() {
     return { tackEff: you.tackEff / 100, gybeEff: you.gybeEff / 100, hoistSec: Number($('sim-hoist').value), autoLayline: !!you.autoLayline };
@@ -208,7 +214,7 @@ export function initSim({ map, store, toast, race, stories }) {
   });
   $('sim-eff').addEventListener('input', () => {
     you.tackEff = Number($('sim-eff').value);
-    $('sim-eff-val').textContent = `${you.tackEff}%`;
+    $('sim-eff-val').textContent = effLabel(you.tackEff);
   });
   $('sim-eff').addEventListener('change', () => {
     store.set('simYou', you);
@@ -216,7 +222,7 @@ export function initSim({ map, store, toast, race, stories }) {
   });
   $('sim-geff').addEventListener('input', () => {
     you.gybeEff = Number($('sim-geff').value);
-    $('sim-geff-val').textContent = `${you.gybeEff}%`;
+    $('sim-geff-val').textContent = effLabel(you.gybeEff);
   });
   $('sim-geff').addEventListener('change', () => {
     store.set('simYou', you);
@@ -470,7 +476,7 @@ export function initSim({ map, store, toast, race, stories }) {
     const startCell = (b) => (b.wasOcs && b.startedAt == null ? 'OCS' : b.startedAt == null ? '—' : `+${clock(b.startedAt)}${b.wasOcs ? ' OCS' : ''}`);
     $('sim-board').innerHTML = `<table class="rc-tbl sim-tbl"><thead><tr><th></th><th>Boat</th><th>Next</th><th>m</th><th>kn</th>${startLesson ? '<th>Start</th>' : ''}<th>Tacks</th><th>Last move</th></tr></thead><tbody>${rank
       .map(
-        (b, i) => `<tr class="${b.strategy === 'user' ? 'sim-me' : ''}${hiddenBoats.has(b.id) ? ' sim-hidden' : ''}"><td><button class="sim-eye" data-boat="${b.id}" aria-pressed="${!hiddenBoats.has(b.id)}" title="${hiddenBoats.has(b.id) ? 'Show this boat on the chart' : 'Hide this boat from the chart'}">${hiddenBoats.has(b.id) ? '◌' : '👁'}</button>${i + 1}</td><td><span class="sim-dot" style="background:${b.color}">${esc(b.short)}</span> ${esc(b.label)}${b.shadowLoss > 0.08 && b.finishedAt == null ? ' <span title="In another boat\'s wind shadow">💨</span>' : ''}</td>
+        (b, i) => `<tr class="${b.strategy === 'user' ? 'sim-me' : ''}${hiddenBoats.has(b.id) ? ' sim-hidden' : ''}"><td><button class="sim-eye" data-boat="${b.id}" aria-pressed="${!hiddenBoats.has(b.id)}" title="${hiddenBoats.has(b.id) ? 'Show this boat on the chart' : 'Hide this boat from the chart'}">${hiddenBoats.has(b.id) ? '◌' : '👁'}</button>${i + 1}</td><td><span class="sim-dot" style="background:${b.color}">${esc(b.short)}</span> ${esc(b.label)}${b.shadowLoss > 0.08 && b.finishedAt == null ? ' <span title="In another boat\'s wind shadow">💨</span>' : ''}${b.recovering && b.finishedAt == null ? ' <span title="Still getting back on course and up to speed after the last tack or gybe">🐢</span>' : ''}</td>
         <td>${b.finishedAt != null ? `🏁 ${clock(b.finishedAt)}` : esc(nextName(b))}</td><td>${b.finishedAt != null ? '' : Math.round(b.dist * 1852)}</td>
         <td>${b.finishedAt != null ? '' : (b.sog ?? 0).toFixed(1)}</td>${startLesson ? `<td>${startCell(b)}</td>` : ''}<td>${b.tacks}</td>
         <td class="sim-why">${b.finishedAt == null && b.why && sim.t - b.whyAt < 3 ? `tacked: ${esc(b.why)}` : ''}</td></tr>`,
