@@ -459,8 +459,11 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       pendingTack: false,
       // manoeuvres: speed kept through a tack/gybe, how long it takes (× the boat's time),
       // and the slow spell after the windward mark (spinnaker hoist / easing the sheets)
-      keep: 0.45,
-      durK: 1,
+      keep: 0.45, // speed kept through the current manoeuvre
+      tackKeep: 0.45,
+      tackDurK: 1,
+      gybeKeep: 0.45,
+      gybeDurK: 1,
       hoistSec: boat.hoistSec ?? 4,
       hoistUntil: -10,
       wasUp: false,
@@ -469,9 +472,16 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
   });
 
   /** Your boat's settings: tack efficiency 0–1 (0.5 = like the computer boats), hoist time in s. */
-  function youSettings({ tackEff = 0.5, hoistSec } = {}) {
-    const e = clamp(tackEff, 0, 1);
-    return { keep: 0.25 + 0.4 * e, durK: 1.5 - e, ...(Number.isFinite(hoistSec) ? { hoistSec: Math.max(0, hoistSec) } : {}) };
+  function youSettings({ tackEff = 0.5, gybeEff = 0.5, hoistSec } = {}) {
+    const t = clamp(tackEff, 0, 1);
+    const g = clamp(gybeEff, 0, 1);
+    return {
+      tackKeep: 0.25 + 0.4 * t,
+      tackDurK: 1.5 - t,
+      gybeKeep: 0.25 + 0.4 * g,
+      gybeDurK: 1.5 - g,
+      ...(Number.isFinite(hoistSec) ? { hoistSec: Math.max(0, hoistSec) } : {}),
+    };
   }
 
   // ------------------------------------------------------------ marks & rounding
@@ -597,7 +607,9 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     b.tack = -b.tack;
     b.lastTackAt = sim.t;
     // a tack or a gybe takes the boat's own time (a skiff's gybe costs more than an Optimist's tack)
-    b.maneuverUntil = sim.t + (((b.mode === 'down' ? boat.gybeSec : boat.tackSec) ?? TACK_SEC) * (b.durK ?? 1)) / 60;
+    const gybe = b.mode === 'down';
+    b.keep = gybe ? b.gybeKeep : b.tackKeep;
+    b.maneuverUntil = sim.t + (((gybe ? boat.gybeSec : boat.tackSec) ?? TACK_SEC) * (gybe ? b.gybeDurK : b.tackDurK)) / 60;
     b.tacks += 1;
   }
 

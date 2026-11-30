@@ -325,10 +325,12 @@
         <div class="form-grid sim-yourboat">
           <label>Your tack efficiency <span id="sim-eff-val" class="muted"></span>
             <input id="sim-eff" type="range" min="0" max="100" step="5" value="50"></label>
+          <label>Your gybe efficiency <span id="sim-geff-val" class="muted"></span>
+            <input id="sim-geff" type="range" min="0" max="100" step="5" value="50"></label>
           <label><span id="sim-hoist-label">Bear away &amp; ease sheets</span> (s)
             <input id="sim-hoist" type="number" min="0" max="30" step="1"></label>
         </div>
-        <p class="muted small">Your boat only. Tack efficiency: how much speed you keep through a tack or gybe and how quickly it's done — 50% is the same as the computer boats. The second setting is how long your boat is slow after the windward mark while the spinnaker goes up (29er) or while you bear away and ease the sheets.</p>
+        <p class="muted small">Your boat only. Tack and gybe efficiency: how much speed you keep through a tack (or a gybe) and how quickly it's done — 50% is the same as the computer boats. The second setting is how long your boat is slow after the windward mark while the spinnaker goes up (29er) or while you bear away and ease the sheets.</p>
           <label class="check"><input type="checkbox" id="sim-shadow"> <span><b>Wind shadow</b> — each boat takes wind from the boats close behind it (dark cones). Boats tack away to find clear air.</span></label>
           <div id="sim-fleet" class="sim-fleet"></div>
           <p class="muted small">A simple model for teaching, not a weather forecast: the wind and current are made up to show one effect at a time. Every boat in a race is the same type; only the decisions differ. Fast boats like the 29er need a longer course (about a 1 NM beat) for the shifts to matter. Tap 👁 in the leaderboard to hide a boat from the chart (it keeps racing). Space bar or T works the big button on a keyboard. Marks are rounded to port (the right-hand gate mark, 4s, to starboard).</p>

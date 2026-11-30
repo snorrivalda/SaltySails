@@ -291,6 +291,8 @@ test('your settings: better tacks and a quicker hoist make your boat faster', ()
   };
   assert.ok(sail({ tackEff: 0.9 }) < sail({ tackEff: 0.5 }) && sail({ tackEff: 0.5 }) < sail({ tackEff: 0.1 }), 'tack efficiency');
   assert.ok(sail({ tackEff: 0.5, hoistSec: 2 }, '29er') < sail({ tackEff: 0.5, hoistSec: 25 }, '29er'), 'spinnaker hoist');
+  assert.ok(sail({ gybeEff: 0.9 }) < sail({ gybeEff: 0.1 }), 'gybe efficiency');
+  assert.equal(sail({ gybeEff: 0.9 }) < sail({ gybeEff: 0.5 }), true, 'gybe efficiency (smaller step)');
 });
 
 test('user boat only tacks when told to', () => {

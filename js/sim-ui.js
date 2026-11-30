@@ -144,7 +144,7 @@ export function initSim({ map, store, toast, race, stories }) {
   });
 
   // Your boat's tack efficiency and spinnaker-hoist / sheet-easing time.
-  const you = store.get('simYou', { tackEff: 50, hoist: {} });
+  const you = { tackEff: 50, gybeEff: 50, hoist: {}, ...store.get('simYou', {}) };
   function syncYourBoat(boatChanged) {
     const key = $('sim-boat').value;
     const preset = BOAT_PRESETS[key] ?? BOAT_PRESETS.dinghy;
@@ -152,15 +152,25 @@ export function initSim({ map, store, toast, race, stories }) {
     if (boatChanged || $('sim-hoist').value === '') $('sim-hoist').value = you.hoist?.[key] ?? preset.hoistSec ?? 4;
     $('sim-eff').value = you.tackEff;
     $('sim-eff-val').textContent = `${you.tackEff}%`;
+    $('sim-geff').value = you.gybeEff;
+    $('sim-geff-val').textContent = `${you.gybeEff}%`;
   }
   function yourBoat() {
-    return { tackEff: you.tackEff / 100, hoistSec: Number($('sim-hoist').value) };
+    return { tackEff: you.tackEff / 100, gybeEff: you.gybeEff / 100, hoistSec: Number($('sim-hoist').value) };
   }
   $('sim-eff').addEventListener('input', () => {
     you.tackEff = Number($('sim-eff').value);
     $('sim-eff-val').textContent = `${you.tackEff}%`;
   });
   $('sim-eff').addEventListener('change', () => {
+    store.set('simYou', you);
+    reset();
+  });
+  $('sim-geff').addEventListener('input', () => {
+    you.gybeEff = Number($('sim-geff').value);
+    $('sim-geff-val').textContent = `${you.gybeEff}%`;
+  });
+  $('sim-geff').addEventListener('change', () => {
     store.set('simYou', you);
     reset();
   });
