@@ -491,7 +491,7 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
     getBoat: () => ({ ...boat }),
     /** A short windward–leeward course for training, laid at `centre`. */
     createTrainingCourse(centre, twd = 0) {
-      const c = buildCourse({ type: 'training', committee: centre, twd: norm360(twd), legNm: 0.5, lineM: 100, laps: 2 });
+      const c = buildCourse({ type: 'training', committee: centre, twd: norm360(twd), legNm: 0.2, lineM: 30, laps: 2 });
       course = { ...c, id: Math.random().toString(36).slice(2, 9), name: 'Training course', tws: null, current: null, startTime: Date.now() };
       courses.push(course);
       save();
