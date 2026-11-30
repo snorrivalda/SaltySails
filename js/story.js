@@ -137,7 +137,7 @@ export const STORIES = [
       { t: 60, dir: 95, kn: 2.5 },
     ],
     thermal: { kn: 14, reachNm: 5, veer: 30, nightKn: 4 },
-    rost: { maxKn: 1.5, slackT: 3 },
+    rost: { maxKn: 1.5, slackT: 3, coastKn: 0.8 },
     boats: [
       { id: 'winner', name: 'The winner (inshore)', color: '#2ec27e', route: [...TO_ROST, ROST, ...INSHORE] },
       { id: 'you', name: 'You (straight line)', color: '#ff006e', route: [...TO_ROST, ROST, ...OFFSHORE] },
@@ -149,7 +149,7 @@ export const STORIES = [
       { t: 11, text: 'Midday: the sólfarsvindur builds along the south coast — see the stronger wind blowing in towards the shore. The inshore boat reaches along at 6–7 knots.' },
       { t: 13, text: 'Offshore, the sea breeze never reaches you: under 3 knots of easterly, almost on the nose.' },
       { t: 19, text: 'Evening: the sea breeze fades. In the night a light land breeze comes off the shore — again only close to the coast. The inshore boat keeps moving; you barely do.' },
-      { t: 31.5, text: 'Morning of day 2. The winner is already in Heimaey. The sólfarsvindur builds again near the coast — but you are far out at sea.' },
+      { t: 33, text: 'Morning of day 2. The winner is already in Heimaey. The sólfarsvindur builds again near the coast — but you are far out at sea.' },
       { finish: 'winner', text: 'The winner finishes at Heimaey.' },
       { finish: 'you', text: 'You finish — about half a day behind. Lesson: on a sunny day with light gradient wind, stay close to the coast where the sólfarsvindur blows.' },
     ],
@@ -167,7 +167,7 @@ export const STORIES = [
       { t: 60, dir: 155, kn: 12 },
     ],
     thermal: null,
-    rost: { maxKn: 5, slackT: 11 },
+    rost: { maxKn: 5, slackT: 11, coastKn: 1 },
     boats: [
       { id: 'winner', name: 'The winner (outside Eldey)', color: '#2ec27e', route: [...TO_ROST, ...OUTSIDE_ELDEY, ...OFFSHORE.slice(1)] },
       { id: 'you', name: 'You (through the röst)', color: '#ff006e', route: [...TO_ROST, ROST, ...OFFSHORE] },
@@ -219,7 +219,9 @@ export function thermalFactor(hour) {
 }
 
 /** Reykjanesröst: centre between Reykjanes and Eldey, stream along the channel (N–S). */
-export const ROST_ZONE = { lat: 63.785, lon: -22.83, rNm: 3.5, axis: 340 };
+export const ROST_ZONE = { lat: 63.785, lon: -22.83, rNm: 3.5, axis: 340, share: 1 };
+/** Garðskagaröst, off Garðskagi: a smaller race, in step with Reykjanesröst. */
+export const GARDSKAGI_ZONE = { lat: 64.1, lon: -22.76, rNm: 1.8, axis: 20, share: 0.55 };
 
 export function makeWorld(story, coast) {
   const cache = new Map();
@@ -261,11 +263,30 @@ export function makeWorld(story, coast) {
    */
   function currentAt(p, t) {
     const r = story.rost;
-    if (!r) return { set: 0, kn: 0 };
-    const d = distanceNm(p, ROST_ZONE);
-    const spatial = Math.exp(-((d / ROST_ZONE.rNm) ** 2));
-    const v = r.maxKn * spatial * -Math.sin((2 * Math.PI * (t - r.slackT)) / 12.42);
-    return { set: v >= 0 ? ROST_ZONE.axis : norm360(ROST_ZONE.axis + 180), kn: Math.abs(v), signed: v };
+    if (!r) return { set: 0, kn: 0, signed: 0 };
+    // One tide drives it all: + = the "north-going" half of the cycle in the röst.
+    const phase = -Math.sin((2 * Math.PI * (t - r.slackT)) / 12.42);
+    let x = 0;
+    let y = 0;
+    const add = (set, kn) => {
+      x += kn * Math.sin(rad(set));
+      y += kn * Math.cos(rad(set));
+    };
+    // The tidal races off the points: Reykjanesröst and Garðskagaröst.
+    let signed = 0;
+    for (const z of [ROST_ZONE, GARDSKAGI_ZONE]) {
+      const v = r.maxKn * z.share * phase * Math.exp(-((distanceNm(p, z) / z.rNm) ** 2));
+      if (z === ROST_ZONE) signed = v;
+      add(z.axis, v);
+    }
+    // The tidal stream along the coast: strongest near the shore, fading offshore.
+    // It runs west along the south coast while the röst runs north, then turns.
+    if (r.coastKn) {
+      const { d, outBrg } = coastAt(p);
+      add(norm360(outBrg + 90), r.coastKn * phase * Math.exp(-d / 5));
+    }
+    const kn = Math.hypot(x, y);
+    return { set: norm360(deg(Math.atan2(x, y))), kn, signed };
   }
 
   /** Steep seas: a strong stream running against the wind. */

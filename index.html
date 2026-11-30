@@ -262,6 +262,24 @@
             <label>Tide turns at min <input id="sim-c-turn" type="number" min="1" max="120" step="1" placeholder="never"></label>
           </div>
         </details>
+        <div class="form-grid sim-current">
+          <label>Current
+            <select id="sim-current">
+              <option value="lesson">As in the lesson</option>
+              <option value="none">None</option>
+              <option value="foul">Against you upwind (foul)</option>
+              <option value="fair">With you upwind (fair)</option>
+              <option value="left">Across, from the left</option>
+              <option value="right">Across, from the right</option>
+            </select></label>
+          <label>Strength kn <input id="sim-cur-kn" type="number" min="0.1" max="3" step="0.1" value="0.8"></label>
+          <label>Stronger on
+            <select id="sim-cur-side">
+              <option value="even">Even across the course</option>
+              <option value="left">The left side</option>
+              <option value="right">The right side</option>
+            </select></label>
+        </div>
         <div id="sim-nocourse" hidden>
           <p>The simulator sails on the course from the Race tab. There is no course yet.</p>
           <button id="sim-lay" class="primary">Lay a training course at the chart centre</button>
@@ -308,10 +326,18 @@
         <input id="st-time" type="range" min="0" max="0" value="0" aria-label="Time in the story">
         <div id="st-chapter" class="st-chapter"></div>
         <div id="st-boats"></div>
-        <label class="check"><input type="checkbox" id="st-pause"> Pause at each chapter</label>
+        <div class="row">
+          <label>Map shows
+            <select id="st-layer">
+              <option value="both">Wind and current</option>
+              <option value="wind">Wind</option>
+              <option value="current">Current (tidal streams)</option>
+            </select></label>
+          <label class="check"><input type="checkbox" id="st-pause"> Pause at each chapter</label>
+        </div>
         <p class="sim-key small">Wind kn
           <span style="background:#b8c7d6">&lt;4</span><span style="background:#8ecae6">4–7</span><span style="background:#52b788">7–10</span><span style="background:#ffd166">10–13</span><span style="background:#f8961e">13–17</span><span style="background:#e63946">17+</span>
-          · arrows point where the wind blows · blue arrows = tidal stream (kn) · red = rough water in the röst · dashed lines = the two routes</p>
+          · arrows point where the wind blows · blue arrows = tidal stream, pointing where it sets, with its speed in kn · red = rough water in the röst · dashed lines = the two routes</p>
         <p class="muted small">An illustrative model to tell the story, not a forecast or a tidal-stream atlas: the wind, the sólfarsvindur and the stream in Reykjanesröst are simplified, and the timing is made up. For real passages use the forecasts, the tide tables and the sailing directions. Coastline: Landmælingar Íslands (simplified).</p>
       </div>
     </div>

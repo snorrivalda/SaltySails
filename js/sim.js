@@ -105,6 +105,7 @@ export const STRATEGIES = {
   middle: { label: 'Stays in the middle', color: '#f4a261', short: 'M', tip: 'Plays the shifts but never strays far from the middle.' },
   shifts: { label: 'Plays the shifts', color: '#9b5de5', short: 'S', tip: 'Always sails the tack that points closest to the mark (tacks on headers).' },
   pressure: { label: 'Looks for more wind', color: '#00b4d8', short: 'P', tip: 'Heads for the side with more wind; otherwise plays the shifts.' },
+  current: { label: 'Plays the current', color: '#3a86ff', short: 'C', tip: 'Heads for the side where the current helps most (or hurts least); otherwise plays the shifts.' },
   pin: { label: 'Pin end', color: '#e63946', short: 'P', tip: 'Starts at the pin (left) end, on time.', start: { f: 0.08, late: 0, early: 0 } },
   boatEnd: { label: 'Committee-boat end', color: '#2a9d8f', short: 'B', tip: 'Starts at the committee-boat (right) end, on time.', start: { f: 0.92, late: 0, early: 0 } },
   midline: { label: 'Middle, on time', color: '#f4a261', short: 'M', tip: 'Starts in the middle of the line, on time.', start: { f: 0.5, late: 0, early: 0 } },
@@ -114,7 +115,7 @@ export const STRATEGIES = {
 };
 
 /** Boats raced in a scenario unless it says otherwise. */
-export const RACE_FLEET = ['left', 'right', 'middle', 'shifts', 'pressure'];
+export const RACE_FLEET = ['left', 'right', 'middle', 'shifts', 'pressure', 'current'];
 
 /**
  * Lesson scenarios. Angles relative to the course axis (+ = veer, wind shifts
@@ -218,8 +219,25 @@ const MAX_MIN = 180;
  * Create a simulation. `geom` from courseGeometry(); `boat` targets (BOAT_PRESETS);
  * `fleet` list of strategy ids (one boat each; 'user' is steered by you).
  */
-export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true }) {
-  const sc = scenario;
+/**
+ * Current you can add to any lesson, relative to the course: 'foul' runs down the
+ * course (against you upwind), 'fair' up it, 'left'/'right' = coming from that side.
+ */
+export const CURRENT_PRESETS = {
+  foul: { set: 180, label: 'Against you upwind (foul)' },
+  fair: { set: 0, label: 'With you upwind (fair)' },
+  left: { set: 90, label: 'Across, from the left' },
+  right: { set: 270, label: 'Across, from the right' },
+};
+
+export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true, current = null }) {
+  // An added current replaces the lesson's own: { preset: 'foul'|'fair'|'left'|'right', kn, sideKn }.
+  const sc =
+    current && CURRENT_PRESETS[current.preset]
+      ? { ...scenario, current: { set: CURRENT_PRESETS[current.preset].set, kn: current.kn, sideKn: current.sideKn || 0, turnMin: null } }
+      : current && current.preset === 'none'
+        ? { ...scenario, current: null }
+        : scenario;
   const W = geom.W;
   const rnd = mulberry32(sc.seed ?? 1);
 
@@ -525,6 +543,19 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
         const off = b.v - tgt.v;
         if (off > 0.3 * W) return [-1, 'back to the middle'];
         if (off < -0.3 * W) return [1, 'back to the middle'];
+        return shifts();
+      }
+      case 'current': {
+        // Compare the current along the way to the mark on each side of the boat.
+        const ahead = up ? 0.15 : -0.15;
+        const help = (dv) => {
+          const c = currentAt(b.u + ahead, b.v + dv, sim.t);
+          return c.kn * Math.cos(rad(c.set - brg));
+        };
+        const L = help(-0.3);
+        const R = help(0.3);
+        if (R - L > 0.15) return [1, R > 0 ? 'more fair current right' : 'less foul current right'];
+        if (L - R > 0.15) return [-1, L > 0 ? 'more fair current left' : 'less foul current left'];
         return shifts();
       }
       case 'pressure': {

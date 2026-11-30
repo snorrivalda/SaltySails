@@ -68,8 +68,10 @@ test('story 2: stuck in Reykjanesröst, the boat outside Eldey wins', () => {
   const stuckH = you.filter((b) => b.state === 'stuck' || b.state === 'going backwards').length * r.dt;
   assert.ok(stuckH > 2, `stuck ${stuckH} h`);
   assert.ok(you.some((b) => b.state === 'going backwards'), 'pushed backwards by the stream');
-  const winnerMaxStream = Math.max(...r.frames.map((f) => f.boats.find((b) => b.id === 'winner').current.kn));
-  assert.ok(winnerMaxStream < 1, `outside Eldey the stream is weak: ${winnerMaxStream}`);
+  // Past Garðskagi (which both boats sail through together), outside Eldey the stream is weak.
+  const south = r.frames.map((f) => f.boats.find((b) => b.id === 'winner')).filter((b) => b.lat < 63.95);
+  const winnerMaxStream = Math.max(...south.map((b) => b.current.kn));
+  assert.ok(winnerMaxStream < 1.2, `outside Eldey the stream is weak: ${winnerMaxStream}`);
 });
 
 test('röst: the stream reverses, and runs against the wind = steep seas', () => {
@@ -77,10 +79,24 @@ test('röst: the stream reverses, and runs against the wind = steep seas', () =>
   const world = makeWorld(s, coast);
   const north = world.currentAt(ROST_ZONE, s.rost.slackT - 3.1);
   const south = world.currentAt(ROST_ZONE, s.rost.slackT + 3.1);
-  assert.ok(north.kn > 4 && Math.abs(north.set - 340) < 1);
-  assert.ok(south.kn > 4 && Math.abs(south.set - 160) < 1);
+  const off = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+  assert.ok(north.kn > 4 && off(north.set, 340) < 25, `north ${JSON.stringify(north)}`);
+  assert.ok(south.kn > 4 && off(south.set, 160) < 25, `south ${JSON.stringify(south)}`);
   assert.equal(world.wavesAgainst(ROST_ZONE, s.rost.slackT - 3.1), 0, 'north-going stream with a southerly: wind with tide');
   assert.ok(world.wavesAgainst(ROST_ZONE, s.rost.slackT + 3.1) > 0.5, 'south-going stream against a southerly: steep seas');
+});
+
+test('tidal streams: along the coast near the shore, the races off the points, turning with the tide', () => {
+  const s = story('rost');
+  const world = makeWorld(s, coast);
+  const t = s.rost.slackT - 3.1; // strongest "north-going" stream
+  const nearShore = world.currentAt({ lat: 63.8, lon: -21.65 }, t); // off Selvogur
+  const offshore = world.currentAt({ lat: 63.5, lon: -21.65 }, t);
+  assert.ok(nearShore.kn > 0.5 && nearShore.kn > 2 * offshore.kn, `near ${nearShore.kn} vs off ${offshore.kn}`);
+  assert.ok(Math.abs(((nearShore.set - 270 + 540) % 360) - 180) < 30, `runs west along the south coast: ${nearShore.set}`);
+  const later = world.currentAt({ lat: 63.8, lon: -21.65 }, t + 6.21);
+  assert.ok(Math.abs(((later.set - 90 + 540) % 360) - 180) < 30, `then east: ${later.set}`);
+  assert.ok(world.currentAt({ lat: 64.1, lon: -22.76 }, t).kn > 2, 'Garðskagaröst');
 });
 
 test('chapters in time order, story clock', () => {

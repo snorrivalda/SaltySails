@@ -61,7 +61,7 @@ export function initStories({ map, store, race }) {
   function build() {
     layer.clearLayers();
     const { story } = run;
-    view = { arrows: [], currents: [], boats: new Map() };
+    view = { arrows: [], currents: [], cgrid: [], boats: new Map() };
     // Landmælingar's coastline, so the story reads even without the chart.
     L.polyline(coast.lines, { color: '#3d2b1f', weight: 1.5, opacity: 0.8, interactive: false }).addTo(layer);
     // Wind arrows on a grid over the sea.
@@ -71,6 +71,12 @@ export function initStories({ map, store, race }) {
         if (coast.isLand(p)) continue;
         const m = L.marker([lat, lon], { interactive: false, keyboard: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="sim-wa">${ARROW}<b></b></div>` }) }).addTo(layer);
         view.arrows.push({ p, m });
+        // Current arrows halfway between the wind arrows.
+        const q = { lat: lat + 0.035, lon: lon + 0.085 };
+        if (story.rost && !coast.isLand(q) && distanceNm(q, ROST_ZONE) > ROST_ZONE.rNm * 1.2) {
+          const c = L.marker([q.lat, q.lon], { interactive: false, keyboard: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="sim-ca st-ca">${ARROW}<b></b></div>` }) }).addTo(layer);
+          view.cgrid.push({ p: q, m: c });
+        }
       }
     // Tidal stream arrows in and around Reykjanesröst.
     if (story.rost) {
@@ -121,22 +127,37 @@ export function initStories({ map, store, race }) {
       pts.push([fb.lat, fb.lon]);
       v.trail.setLatLngs(pts);
     }
+    const show = $('st-layer').value;
     // wind field
     for (const a of view.arrows) {
       const w = world.windAt(a.p, f.t);
       const el = a.m.getElement()?.firstElementChild;
       if (!el) continue;
+      if (show === 'current') {
+        el.style.display = 'none';
+        continue;
+      }
       const size = 14 + Math.min(18, w.kn * 1.1);
       el.style.cssText = `width:${size}px;height:${size}px;fill:${windColour(w.kn)};transform:translate(-50%,-50%) rotate(${w.dir + 180}deg)`;
     }
-    // tidal stream and rough water
+    // tidal streams over the whole area
+    for (const a of view.cgrid) {
+      const c = world.currentAt(a.p, f.t);
+      const el = a.m.getElement()?.firstElementChild;
+      if (!el) continue;
+      const size = 14 + Math.min(18, c.kn * 9);
+      el.style.cssText = `display:${show === 'wind' ? 'none' : 'block'};width:${size}px;height:${size}px;opacity:${c.kn < 0.1 ? 0.12 : 0.95};transform:translate(-50%,-50%) rotate(${c.set}deg)`;
+      el.lastElementChild.textContent = c.kn >= 0.3 ? c.kn.toFixed(1) : '';
+      el.lastElementChild.style.transform = `rotate(${-c.set}deg)`;
+    }
+    // tidal stream in the röst, and rough water
     let roughest = 0;
     let steepest = 0;
     for (const a of view.currents) {
       const c = world.currentAt(a.p, f.t);
       const el = a.m.getElement()?.firstElementChild;
       if (!el) continue;
-      el.style.cssText = `opacity:${c.kn < 0.3 ? 0.15 : 1};transform:translate(-50%,-50%) rotate(${c.set}deg)`;
+      el.style.cssText = `display:${show === 'wind' ? 'none' : 'block'};opacity:${c.kn < 0.3 ? 0.15 : 1};transform:translate(-50%,-50%) rotate(${c.set}deg)`;
       el.lastElementChild.textContent = c.kn.toFixed(1);
       el.lastElementChild.style.transform = `rotate(${-c.set}deg)`;
       roughest = Math.max(roughest, c.kn);
@@ -246,6 +267,11 @@ export function initStories({ map, store, race }) {
   });
   $('st-speed').addEventListener('change', () => store.set('storySpeed', Number($('st-speed').value)));
   $('st-pause').addEventListener('change', () => store.set('storyPause', $('st-pause').checked));
+  $('st-layer').value = store.get('storyLayer', 'both');
+  $('st-layer').addEventListener('change', () => {
+    store.set('storyLayer', $('st-layer').value);
+    draw();
+  });
   $('st-restart').addEventListener('click', () => {
     pause();
     idx = 0;

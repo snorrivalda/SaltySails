@@ -152,6 +152,27 @@ test('start lesson: boats race with tactics after the gun (shifts, cover, clear 
   assert.equal(sim.windAt(0, 0, -1).dir, sim.windAt(0, 0, -0.2).dir);
 });
 
+test('added current: drawn into the lesson, and the boat that plays the current wins when it is stronger on one side', () => {
+  const sc = scenario('custom');
+  for (const boat of [BOAT_PRESETS.dinghy, BOAT_PRESETS.keelboat])
+    for (const [preset, sideKn] of [
+      ['foul', 0.8],
+      ['foul', -0.8],
+      ['fair', 0.8],
+    ]) {
+      const sim = createSim({ scenario: sc, geom, boat, fleet: FLEET, current: { preset, kn: 0.8, sideKn } });
+      assert.equal(sim.scenario.current.set, preset === 'foul' ? 180 : 0);
+      sim.runToEnd();
+      const order = sim.ranking().map((b) => b.id);
+      assert.ok(order.indexOf('current') <= 1, `${preset} ${sideKn}: ${order}`);
+      const t = Object.fromEntries(sim.boats.map((b) => [b.id, b.finishedAt]));
+      assert.ok(t.current < t.shifts && t.current < t.middle, `${preset} ${sideKn}: beats the boats that ignore it`);
+    }
+  // 'none' removes the lesson's own current; 'lesson' (null) keeps it
+  assert.equal(createSim({ scenario: scenario('tide'), geom, boat: BOAT_PRESETS.dinghy, fleet: ['left'], current: { preset: 'none' } }).scenario.current, null);
+  assert.ok(createSim({ scenario: scenario('tide'), geom, boat: BOAT_PRESETS.dinghy, fleet: ['left'] }).scenario.current.kn > 0);
+});
+
 test('user boat waits for GO in the start lesson', () => {
   const sc = scenario('start');
   const sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS.dinghy, fleet: ['user'] });

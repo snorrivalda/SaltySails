@@ -47,6 +47,26 @@ export function initSim({ map, store, toast, race, stories }) {
       .join('');
   }
   const fleet = () => [...fleetBox.querySelectorAll('input:checked')].map((i) => i.value);
+  // Current added to any lesson (or "as in the lesson").
+  const cur = store.get('simCurrent', { preset: 'lesson', kn: 0.8, side: 'even' });
+  $('sim-current').value = cur.preset;
+  $('sim-cur-kn').value = cur.kn;
+  $('sim-cur-side').value = cur.side;
+  function addedCurrent() {
+    const preset = $('sim-current').value;
+    const kn = Math.max(0, Number($('sim-cur-kn').value) || 0);
+    const side = $('sim-cur-side').value;
+    $('sim-cur-kn').disabled = $('sim-cur-side').disabled = preset === 'lesson' || preset === 'none';
+    if (preset === 'lesson') return null;
+    // "Stronger on one side": none on the other side, double on that side (same average).
+    return { preset, kn, sideKn: side === 'right' ? kn : side === 'left' ? -kn : 0 };
+  }
+  for (const id of ['sim-current', 'sim-cur-kn', 'sim-cur-side'])
+    $(id).addEventListener('change', () => {
+      store.set('simCurrent', { preset: $('sim-current').value, kn: Number($('sim-cur-kn').value) || 0.8, side: $('sim-cur-side').value });
+      reset();
+    });
+  addedCurrent();
   $('sim-shadow').checked = store.get('simShadow', true);
   $('sim-shadow').addEventListener('change', () => {
     store.set('simShadow', $('sim-shadow').checked);
@@ -190,7 +210,7 @@ export function initSim({ map, store, toast, race, stories }) {
     }
     geom = courseGeometry(course);
     simKey = courseKey(course);
-    sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked });
+    sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked, current: addedCurrent() });
     buildView();
     draw(true);
     $('sim-play').textContent = '▶ Start';
@@ -384,9 +404,24 @@ export function initSim({ map, store, toast, race, stories }) {
           }
           return `<p>${name(first)} won${gap ? `, ${Math.floor(gap / 60)} min ${gap % 60} s ahead of the last boat` : ''}. ${esc(first.tip)}</p>`;
         })()}
-        <p>${esc(sim.scenario.lesson)}</p>
+        <p>${esc(sim.scenario.lesson)}</p>${currentNote()}
         <p class="muted small">Press Reset to sail it again — the wind does exactly the same, so you can try a different plan.</p>`;
     }
+  }
+
+  /** Debrief line about a current the teacher added to the lesson. */
+  function currentNote() {
+    const c = addedCurrent();
+    if (!c || c.preset === 'none' || !c.kn) return '';
+    const cb = sim.boats.find((b) => b.strategy === 'current');
+    const place = cb ? sim.ranking().indexOf(cb) + 1 : 0;
+    const tips = {
+      foul: 'Against the current, go where it is weakest — often the shallow side — and avoid the strong stream.',
+      fair: 'With the current, stay in the strongest stream for as long as you can.',
+      left: 'A cross current moves the laylines: the tack that is pushed up towards the mark by the current (lee-bowing it) gains.',
+      right: 'A cross current moves the laylines: the tack that is pushed up towards the mark by the current (lee-bowing it) gains.',
+    };
+    return `<p><b>The current:</b> ${esc(tips[c.preset])}${c.sideKn ? ' Here it was stronger on one side, so which side you chose mattered.' : ''}${place ? ` “Plays the current” came ${place}${['st', 'nd', 'rd'][place - 1] ?? 'th'}.` : ''}</p>`;
   }
 
   function fit() {
