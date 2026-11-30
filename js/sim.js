@@ -142,6 +142,95 @@ export const STRATEGIES = {
 /** Boats raced in a scenario unless it says otherwise. */
 export const RACE_FLEET = ['left', 'right', 'middle', 'shifts', 'pressure', 'current'];
 
+/** Inshore version of a lesson: bigger shifts and pressure differences (strength 0–1). */
+export function amplify(sc, ins) {
+  const w = sc.wind;
+  const k = 1 + 0.8 * ins;
+  const wind = {
+    ...w,
+    osc: w.osc ? { ...w.osc, amp: w.osc.amp * k } : { amp: 6 * ins, period: 4 },
+    ...(w.side ? { side: { ...w.side, kn: w.side.kn * k, deg: (w.side.deg || 0) * k } } : {}),
+    ...(w.puffs ? { puffs: { ...w.puffs, kn: w.puffs.kn * (1 + 0.5 * ins), deg: w.puffs.deg * k } } : {}),
+    ...(w.trendDeg ? { trendDeg: w.trendDeg * (1 + 0.4 * ins), trendMin: (w.trendMin || 40) * (1 - 0.5 * ins) } : {}),
+  };
+  return { ...sc, wind, inshore: ins };
+}
+
+/**
+ * Sample the land on a grid around the course (course frame, NM): land tests,
+ * and for sea cells the distance to the nearest land and the direction out to
+ * sea (a chamfer distance transform, so it's quick).
+ */
+export function landGrid(landFn, geom) {
+  const pad = 0.45;
+  const u0 = geom.uMin - pad;
+  const u1 = geom.uMax + pad;
+  const vMax = 2 * geom.W + pad;
+  const C = Math.max(0.008, Math.max(u1 - u0, 2 * vMax) / 260);
+  const nu = Math.ceil((u1 - u0) / C) + 1;
+  const nv = Math.ceil((2 * vMax) / C) + 1;
+  const L = new Uint8Array(nu * nv);
+  let any = false;
+  for (let i = 0; i < nu; i++)
+    for (let j = 0; j < nv; j++)
+      if (landFn(u0 + i * C, -vMax + j * C)) {
+        L[i * nv + j] = 1;
+        any = true;
+      }
+  // distance (in cells) to the nearest land cell: two chamfer passes
+  const D = new Float32Array(nu * nv).fill(1e9);
+  for (let k = 0; k < L.length; k++) if (L[k]) D[k] = 0;
+  const R2 = Math.SQRT2;
+  const relax = (i, j, di, dj, w) => {
+    const a = i + di;
+    const b = j + dj;
+    if (a < 0 || b < 0 || a >= nu || b >= nv) return;
+    const c = D[a * nv + b] + w;
+    if (c < D[i * nv + j]) D[i * nv + j] = c;
+  };
+  if (any) {
+    for (let i = 0; i < nu; i++)
+      for (let j = 0; j < nv; j++) {
+        relax(i, j, -1, 0, 1);
+        relax(i, j, 0, -1, 1);
+        relax(i, j, -1, -1, R2);
+        relax(i, j, -1, 1, R2);
+      }
+    for (let i = nu - 1; i >= 0; i--)
+      for (let j = nv - 1; j >= 0; j--) {
+        relax(i, j, 1, 0, 1);
+        relax(i, j, 0, 1, 1);
+        relax(i, j, 1, 1, R2);
+        relax(i, j, 1, -1, R2);
+      }
+  }
+  const cell = (u, v) => {
+    const i = Math.round((u - u0) / C);
+    const j = Math.round((v + vMax) / C);
+    return i < 0 || j < 0 || i >= nu || j >= nv ? -1 : i * nv + j;
+  };
+  return {
+    any,
+    isLand(u, v) {
+      const k = cell(u, v);
+      return k < 0 ? !!landFn(u, v) : L[k] === 1;
+    },
+    /** Distance (NM) to the nearest land and the direction out to sea (course-frame angle), or null. */
+    shore(u, v) {
+      if (!any) return null;
+      const k = cell(u, v);
+      if (k < 0 || L[k] || D[k] > 1e8) return null;
+      const i = Math.floor(k / nv);
+      const j = k % nv;
+      const at = (a, b) => (a < 0 || b < 0 || a >= nu || b >= nv ? D[k] : D[a * nv + b]);
+      const gu = at(i + 1, j) - at(i - 1, j);
+      const gv = at(i, j + 1) - at(i, j - 1);
+      if (!gu && !gv) return null;
+      return { d: D[k] * C, out: deg(Math.atan2(gv, gu)) };
+    },
+  };
+}
+
 /**
  * Lesson scenarios. Angles relative to the course axis (+ = veer, wind shifts
  * clockwise / to the right). `lesson` is shown after the race as the debrief.
@@ -247,6 +336,9 @@ const LAY_OVER = 2; // ° a computer boat overstands the layline by, so a small 
 const LAY_MIN = 0.5;
 const LAND_LOOK_S = 40; // boats look this far ahead (s of sailing) for land
 const LAND_LOOK_NM = 0.016; // …and at least ~30 m
+const LEE_NM = 0.35; // look this far upwind for land (wind shadow)
+const LEE_DECAY = 0.1; // the shadow fades over about this distance (NM)
+const SHORE_BEND_NM = 0.12; // the wind bends to the shoreline within this distance
 const MARK_ZONE = 0.03; // ~55 m: inside this boats just round the mark
 const SHORE_MIN = 0.4; // min between tacks off the shore (otherwise boats ping-pong in a bay) // min between layline tacks (no dithering on the layline)
 const SHADOW_LEN = 7; // wind shadow reaches this many boat lengths downwind
@@ -274,7 +366,7 @@ export const CURRENT_PRESETS = {
   right: { set: 270, label: 'Across, from the right' },
 };
 
-export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true, current = null, you = null, isLand = null }) {
+export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true, current = null, you = null, isLand: landFn = null, inshore = 0 }) {
   // An added current replaces the lesson's own: { preset: 'foul'|'fair'|'left'|'right', kn, sideKn }.
   const sc0 =
     current && CURRENT_PRESETS[current.preset]
@@ -282,9 +374,20 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       : current && current.preset === 'none'
         ? { ...scenario, current: null }
         : scenario;
-  const sc = sc0;
   const W = geom.W;
+  const look = Math.min(1, W / 0.25); // how far boats look around for wind/current, scaled to small courses
+  // Inshore effects (0 = off, 0.5 = normal, 1 = strong): on a small course close to
+  // land the wind is far more uneven than out in open water — bigger shifts, more
+  // difference across the course, small puffs and holes, and the shore itself.
+  const ins = clamp(Number(inshore) || 0, 0, 1);
+  const sc = ins ? amplify(sc0, ins) : sc0;
   const rnd = mulberry32(sc.seed ?? 1);
+
+  // ------------------------------------------------------------ land grid
+  // The coast sampled once on a grid in the course frame: fast land tests for the
+  // boats, distance to the shore and the way out to sea (for the wind near land).
+  const land = landFn ? landGrid(landFn, geom) : null;
+  const isLand = land ? land.isLand : null;
 
   // Gust patches, seeded so a scenario always plays the same.
   const area = { uMin: geom.uMin - 0.6, uMax: geom.uMax + 0.6 };
@@ -294,11 +397,29 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     puffs.push({
       u0: area.uMin + rnd() * (area.uMax - area.uMin),
       v: (rnd() * 2 - 1) * 1.4 * W,
-      r: P.r * (0.7 + 0.6 * rnd()),
+      // inshore, on a small course, the cloud puffs are smaller than the course is wide
+      r: P.r * (0.7 + 0.6 * rnd()) * (ins ? clamp((geom.uMax - geom.uMin) / 0.6, 0.35, 1) : 1),
       kn: P.kn * (0.6 + 0.6 * rnd()),
       deg: P.deg * (0.6 + 0.6 * rnd()),
       fan: P.fan || 0,
     });
+  }
+  // Inshore: small puffs and holes, sized to the course, drifting down it with the wind.
+  if (ins) {
+    const prnd = mulberry32((sc.seed ?? 1) * 7919 + 3);
+    const leg = geom.uMax - geom.uMin;
+    const n = Math.round(6 + 10 * ins);
+    for (let i = 0; i < n; i++) {
+      const hole = prnd() < 0.45;
+      puffs.push({
+        u0: area.uMin + prnd() * (area.uMax - area.uMin),
+        v: (prnd() * 2 - 1) * 1.6 * W,
+        r: clamp(0.3 * leg, 0.04, 0.16) * (0.6 + 0.8 * prnd()),
+        kn: (hole ? -1 : 1) * sc.wind.kn * (0.25 + 0.3 * ins) * (0.6 + 0.6 * prnd()),
+        deg: (prnd() * 2 - 1) * 14 * ins,
+        fan: 0,
+      });
+    }
   }
   const puffRate = (sc.wind.kn * 0.9) / 60; // NM per minute, drifting down the course
 
@@ -370,7 +491,44 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
         dir = deg(Math.atan2(x, y));
       }
     }
+    if (land && ins) ({ dir, kn } = landEffect(u, v, t, dir, kn));
     return { dir, kn };
+  }
+
+  /**
+   * The shore's effect on the wind (inshore effects on, coastline known):
+   *  - wind shadow (lee) downwind of land: much less wind close under the shore,
+   *    recovering over a few hundred metres, and gusty and shifty in between;
+   *  - near the shore the wind bends to cross the shoreline more squarely.
+   */
+  function landEffect(u, v, t, dir, kn) {
+    // fetch: how far upwind is the land? (march up the wind)
+    const cu = Math.cos(rad(dir));
+    const cv = Math.sin(rad(dir));
+    let dl = Infinity;
+    for (let d = 0.01; d <= LEE_NM; d += 0.012)
+      if (land.isLand(u + d * cu, v + d * cv)) {
+        dl = d;
+        break;
+      }
+    if (dl < Infinity) {
+      const lee = Math.exp(-dl / LEE_DECAY);
+      kn *= 1 - 0.6 * ins * lee;
+      // churned-up air coming off the land: shifts that move down the course with the wind
+      const along = u * cu + v * cv;
+      const across = -u * cv + v * cu;
+      const noise = 0.6 * Math.sin(along * 31 + t * 1.3 + 1.1) + 0.4 * Math.sin(across * 43 - t * 0.9 + 2.3);
+      dir += 22 * ins * Math.exp(-dl / 0.15) * noise;
+    }
+    // bending at the shoreline
+    const sh = land.shore(u, v);
+    if (sh && sh.d < SHORE_BEND_NM) {
+      const prox = 1 - sh.d / SHORE_BEND_NM;
+      const square = Math.abs(angleDiff(sh.out, dir)) < 90 ? sh.out : sh.out + 180; // onshore or offshore
+      const bend = clamp(angleDiff(square, dir) * 0.4 * ins * prox, -14 * ins, 14 * ins);
+      dir += bend;
+    }
+    return { dir, kn: Math.max(0, kn) };
   }
 
   function currentAt(u, v, t) {
@@ -391,6 +549,9 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     front: () => frontAt(sim.t),
     windAt,
     currentAt,
+    inshore: ins,
+    hasLand: !!land?.any,
+    isLand: (u, v) => !!isLand && isLand(u, v),
     boats: [],
     done: false,
   };
@@ -712,8 +873,8 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
         const dirUp = up ? 1 : -1;
         let L = 0;
         let R = 0;
-        for (const du of [0.15, 0.3, 0.45])
-          for (const dv of [0.2, 0.35]) {
+        for (const du of [0.15, 0.3, 0.45].map((x) => x * look))
+          for (const dv of [0.2, 0.35].map((x) => x * look)) {
             L += windAt(b.u + dirUp * du, b.v - dv, sim.t).kn;
             R += windAt(b.u + dirUp * du, b.v + dv, sim.t).kn;
           }
@@ -726,21 +887,21 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       }
       case 'current': {
         // Compare the current along the way to the mark on each side of the boat.
-        const ahead = up ? 0.15 : -0.15;
+        const ahead = (up ? 0.15 : -0.15) * look;
         const help = (dv) => {
           const c = currentAt(b.u + ahead, b.v + dv, sim.t);
           return c.kn * Math.cos(rad(c.set - brg));
         };
-        const L = help(-0.3);
-        const R = help(0.3);
+        const L = help(-0.3 * look);
+        const R = help(0.3 * look);
         if (R - L > 0.15) return [1, R > 0 ? 'more fair current right' : 'less foul current right'];
         if (L - R > 0.15) return [-1, L > 0 ? 'more fair current left' : 'less foul current left'];
         return shifts();
       }
       case 'pressure': {
-        const ahead = up ? 0.15 : -0.15;
-        const L = windAt(b.u + ahead, b.v - 0.3, sim.t).kn;
-        const R = windAt(b.u + ahead, b.v + 0.3, sim.t).kn;
+        const ahead = (up ? 0.15 : -0.15) * look;
+        const L = windAt(b.u + ahead, b.v - 0.3 * look, sim.t).kn;
+        const R = windAt(b.u + ahead, b.v + 0.3 * look, sim.t).kn;
         if (R - L > 1) return [1, 'more wind right'];
         if (L - R > 1) return [-1, 'more wind left'];
         return shifts();

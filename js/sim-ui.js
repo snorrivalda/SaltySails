@@ -9,6 +9,8 @@ import { makeCoast, REGIONS } from './story.js';
 // Coastlines we have (the Stories' regions), most detailed first: boats in the
 // simulator tack and gybe off the shore when the course is in these waters.
 const COAST_ORDER = ['reykjavik', 'breidafjordur', 'sw'];
+// Skerjafjörður and Fossvogur: small, sheltered water where the shore shapes the wind
+const INSHORE_STRONG = { s: 64.095, n: 64.135, w: -22.06, e: -21.88 };
 const COAST_BBOX = {
   reykjavik: { s: 64.07, n: 64.22, w: -22.12, e: -21.78 },
   breidafjordur: { s: 64.95, n: 65.62, w: -23.95, e: -22 },
@@ -93,6 +95,36 @@ export function initSim({ map, store, toast, race, stories }) {
       reset();
     });
   addedCurrent();
+  $('sim-inshore').value = store.get('simInshore', 'auto');
+  $('sim-inshore').addEventListener('change', () => {
+    store.set('simInshore', $('sim-inshore').value);
+    reset();
+  });
+  /**
+   * How strong the inshore effects are for this course: chosen, or (Auto) strong in
+   * Skerjafjörður and Fossvogur, normal on a short course or near a coast we know,
+   * otherwise off.
+   */
+  function inshoreFor(g, coast) {
+    const pick = $('sim-inshore').value;
+    const leg = g.uMax - g.uMin;
+    const c = g.frame.toLatLon({ u: leg / 2, v: 0 });
+    const inSkerja = c.lat > INSHORE_STRONG.s && c.lat < INSHORE_STRONG.n && c.lon > INSHORE_STRONG.w && c.lon < INSHORE_STRONG.e;
+    const nearLand = !!coast && coast.nearest(c).d < 0.6;
+    let k;
+    let why;
+    if (pick !== 'auto') [k, why] = [Number(pick), ''];
+    else if (inSkerja) [k, why] = [1, 'Skerjafjörður / Fossvogur'];
+    else if (leg < 0.35 || nearLand) [k, why] = [0.5, leg < 0.35 ? 'a short course' : 'close to land'];
+    else [k, why] = [0, 'open water'];
+    const name = { 0: 'off', 0.5: 'normal', 1: 'strong' }[k] ?? `${Math.round(k * 100)}%`;
+    $('sim-inshore-note').textContent =
+      k > 0
+        ? `Inshore effects ${name}${why ? ` (${why})` : ''}: bigger shifts and more difference across the course, small puffs and holes drifting down it${coast ? ', and the shore: much less wind in its lee (shifty and gusty too) and wind bending to cross the shoreline' : ''}. Expect bigger gaps between the boats — and the land can matter more than the lesson's own effect.`
+        : `Inshore effects off${why ? ` (${why})` : ''}: the lesson's wind only.`;
+    return k;
+  }
+
   $('sim-shadow').checked = store.get('simShadow', true);
   $('sim-shadow').addEventListener('change', () => {
     store.set('simShadow', $('sim-shadow').checked);
@@ -316,7 +348,7 @@ export function initSim({ map, store, toast, race, stories }) {
         toast(`Mark ${close.map((m) => m.name).join(', ')} is very close to land — boats may cut over the shore rounding it. Move the course out a little (drag ✥).`);
       }
     }
-    sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked, current: addedCurrent(), you: yourBoat(), isLand });
+    sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked, current: addedCurrent(), you: yourBoat(), isLand, inshore: inshoreFor(geom, coast) });
     buildView();
     flow.reset();
     draw(true);
@@ -359,8 +391,11 @@ export function initSim({ map, store, toast, race, stories }) {
   function buildView() {
     const W = geom.W;
     view = { puffs: [], boats: new Map(), front: null, shadows: new Map() };
-    for (let i = 0; i < sim.puffs().length; i++)
-      view.puffs.push(L.circle([0, 0], { radius: 10, stroke: false, fillColor: '#0b3d91', fillOpacity: 0.28, interactive: false }).addTo(layer));
+    // puffs dark (ruffled water), holes pale (glassy water)
+    for (const p of sim.puffs())
+      view.puffs.push(
+        L.circle([0, 0], p.kn < 0 ? { radius: 10, stroke: false, fillColor: '#e8f4ff', fillOpacity: 0.35, interactive: false } : { radius: 10, stroke: false, fillColor: '#0b3d91', fillOpacity: 0.28, interactive: false }).addTo(layer),
+      );
     if (sim.scenario.wind.breeze) view.front = L.polyline([], { color: '#fff', weight: 2, dashArray: '8 6', opacity: 0.9, interactive: false }).addTo(layer);
     for (const b of sim.boats) {
       view.shadows.set(b.id, L.polygon([], { stroke: false, fillColor: '#0a1a2a', fillOpacity: 0.22, interactive: false }).addTo(layer));

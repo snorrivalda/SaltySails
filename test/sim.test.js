@@ -360,3 +360,38 @@ test('boats round marks outside, not over them', () => {
   }
   assert.ok(closest * 1852 > 5, `closest pass of the windward mark ${Math.round(closest * 1852)} m`);
 });
+
+test('inshore effects: bigger gaps between the boats on a small course', () => {
+  const small = courseGeometry(buildCourse({ type: 'training', committee: { lat: 64.15, lon: -22 }, twd: 230, legNm: 0.2, lineM: 30, laps: 2 }));
+  const spread = (inshore) => {
+    let total = 0;
+    for (const id of ['shifty', 'pressure', 'gusts']) {
+      const sim = createSim({ scenario: scenario(id), geom: small, boat: BOAT_PRESETS.optimist, fleet: RACE_FLEET, inshore });
+      sim.runToEnd();
+      const t = sim.boats.map((b) => b.finishedAt);
+      total += Math.max(...t) - Math.min(...t);
+    }
+    return total;
+  };
+  assert.ok(spread(1) > 1.3 * spread(0), `strong ${spread(1).toFixed(1)} vs off ${spread(0).toFixed(1)} min`);
+  // off is exactly the lesson as before
+  const a = createSim({ scenario: scenario('shifty'), geom: small, boat: BOAT_PRESETS.optimist, fleet: ['left'] });
+  const b = createSim({ scenario: scenario('shifty'), geom: small, boat: BOAT_PRESETS.optimist, fleet: ['left'], inshore: 0 });
+  assert.deepEqual(a.windAt(0.1, 0.05, 3), b.windAt(0.1, 0.05, 3));
+});
+
+test('inshore effects: less wind in the lee of the land, recovering further out', () => {
+  // land upwind of the course: everything beyond u = 0.4 NM
+  const isLand = (u) => u > 0.4;
+  const sc = { ...scenario('custom'), wind: { kn: 10 } };
+  const sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS.optimist, fleet: ['left'], isLand, inshore: 1 });
+  const at = (u) => {
+    let k = 0;
+    for (let v = -0.2; v <= 0.2; v += 0.02) k += sim.windAt(u, v, 0).kn;
+    return k / 21;
+  };
+  assert.ok(at(0.37) < 0.7 * at(-0.1), `close under the shore ${at(0.37).toFixed(1)} kn vs ${at(-0.1).toFixed(1)} kn out on the water`);
+  assert.ok(at(0.3) > at(0.37) && at(0.1) > at(0.3), 'more wind further from the shore');
+  const off = createSim({ scenario: sc, geom, boat: BOAT_PRESETS.optimist, fleet: ['left'], isLand });
+  assert.equal(off.windAt(0.37, 0, 0).kn, 10, 'no land effect on the wind with inshore effects off');
+});

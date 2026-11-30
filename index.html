@@ -307,6 +307,16 @@
               <option value="right">The right side</option>
             </select></label>
         </div>
+        <div class="form-grid">
+          <label>Inshore effects
+            <select id="sim-inshore">
+              <option value="auto">Auto (by where the course is)</option>
+              <option value="0">Off — open water</option>
+              <option value="0.5">Normal</option>
+              <option value="1">Strong — small course close to land</option>
+            </select></label>
+        </div>
+        <p id="sim-inshore-note" class="muted small"></p>
         <div id="sim-nocourse" hidden>
           <p>The simulator sails on the course from the Race tab. There is no course yet.</p>
           <button id="sim-lay" class="primary">Lay a training course at the chart centre</button>
@@ -317,7 +327,7 @@
           </div>
           <p class="sim-key small">Wind kn
             <span style="background:#b8c7d6">&lt;4</span><span style="background:#8ecae6">4–7</span><span style="background:#52b788">7–10</span><span style="background:#ffd166">10–13</span><span style="background:#f8961e">13–17</span><span style="background:#e63946">17+</span>
-            · arrows point where the wind blows · dark patches = gusts · blue arrows = current · white dashes = sea-breeze front · grey cones = wind shadow · 💨 = in bad air</p>
+            · arrows point where the wind blows · dark patches = gusts · pale patches = holes · blue arrows = current · white dashes = sea-breeze front · grey cones = wind shadow · 💨 = in bad air</p>
           <div id="sim-board"></div>
           <div id="sim-debrief" class="sim-debrief" hidden></div>
         </div>
