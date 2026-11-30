@@ -25,6 +25,8 @@ const clock = (min) => {
 export const ARROW = '<svg viewBox="-10 -10 20 20" width="100%" height="100%"><path d="M0,-9 L6,0 L2,0 L2,9 L-2,9 L-2,0 L-6,0 Z"/></svg>';
 export const HULL = '<svg viewBox="-10 -14 20 28" width="18" height="26"><path d="M0,-13 C6,-5 6,6 4,12 L-4,12 C-6,6 -6,-5 0,-13 Z" fill="var(--c)" stroke="#fff" stroke-width="2"/></svg>';
 export const windColour = (kn) => (kn < 4 ? '#b8c7d6' : kn < 7 ? '#8ecae6' : kn < 10 ? '#52b788' : kn < 13 ? '#ffd166' : kn < 17 ? '#f8961e' : '#e63946');
+const SPEED_COLOURS = ['#d62828', '#f77f00', '#fcbf49', '#a7c957', '#43aa8b', '#277da1'];
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const NEXT_LABEL = { GATE: 'leeward gate', TOPGATE: 'windward gate', FINISH: 'finish', START: 'start line' };
 
 export function initSim({ map, store, toast, race, stories }) {
@@ -206,6 +208,26 @@ export function initSim({ map, store, toast, race, stories }) {
   function yourBoat() {
     return { tackEff: you.tackEff / 100, gybeEff: you.gybeEff / 100, hoistSec: Number($('sim-hoist').value), autoLayline: !!you.autoLayline };
   }
+  // Trails coloured by speed (red = slow … blue = fast), scaled to the boat type.
+  let speedTrails = store.get('simSpeedTrails', true);
+  $('sim-speedtrails').checked = speedTrails;
+  $('sim-speedtrails').addEventListener('change', () => {
+    speedTrails = $('sim-speedtrails').checked;
+    store.set('simSpeedTrails', speedTrails);
+    if (sim) {
+      clearView();
+      buildView();
+      draw(true);
+    }
+  });
+  const topSpeed = () => (BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy).reachSpeed;
+  const speedBand = (kn) => clamp(Math.floor(((kn || 0) / topSpeed()) * SPEED_COLOURS.length), 0, SPEED_COLOURS.length - 1);
+  function speedKey() {
+    const top = topSpeed();
+    $('sim-speedkey').hidden = !speedTrails;
+    $('sim-speedkey').innerHTML = `<span>Trail speed</span><span>0</span>${SPEED_COLOURS.map((c) => `<i style="background:${c}"></i>`).join('')}<span>${top.toFixed(1)}+ kn</span>`;
+  }
+
   // The computer boats' tack and gybe efficiency (all of them).
   const others = { tackEff: 50, gybeEff: 50, ...store.get('simOthers', {}) };
   const othersSettings = () => ({ tackEff: others.tackEff / 100, gybeEff: others.gybeEff / 100 });
@@ -412,6 +434,7 @@ export function initSim({ map, store, toast, race, stories }) {
   function buildView() {
     const W = geom.W;
     view = { puffs: [], boats: new Map(), front: null, shadows: new Map() };
+    speedKey();
     // puffs dark (ruffled water), holes pale (glassy water)
     for (const p of sim.puffs())
       view.puffs.push(
@@ -420,7 +443,9 @@ export function initSim({ map, store, toast, race, stories }) {
     if (sim.scenario.wind.breeze) view.front = L.polyline([], { color: '#fff', weight: 2, dashArray: '8 6', opacity: 0.9, interactive: false }).addTo(layer);
     for (const b of sim.boats) {
       view.shadows.set(b.id, L.polygon([], { stroke: false, fillColor: '#0a1a2a', fillOpacity: 0.22, interactive: false }).addTo(layer));
-      const trail = L.polyline([], { color: b.color, weight: 2, opacity: 0.75, interactive: false }).addTo(layer);
+      // the trail: a faint band in the boat's colour, with the speed drawn along it
+      const trail = L.polyline([], speedTrails ? { color: b.color, weight: 6, opacity: 0.3, interactive: false } : { color: b.color, weight: 2, opacity: 0.75, interactive: false }).addTo(layer);
+      const speed = speedTrails ? SPEED_COLOURS.map((c) => L.polyline([], { color: c, weight: 2.5, opacity: 0.95, interactive: false }).addTo(layer)) : [];
       const m = L.marker(toLL(b), {
         keyboard: false,
         zIndexOffset: b.strategy === 'user' ? 900 : 800,
@@ -428,7 +453,7 @@ export function initSim({ map, store, toast, race, stories }) {
       })
         .bindTooltip(esc(b.label), { direction: 'top', offset: [0, -14] })
         .addTo(layer);
-      view.boats.set(b.id, { m, trail });
+      view.boats.set(b.id, { m, trail, speed });
     }
   }
 
@@ -443,7 +468,10 @@ export function initSim({ map, store, toast, race, stories }) {
       const box = v.m.getElement();
       if (box) box.style.display = hide ? 'none' : '';
       if (hide) {
-        if (v.n !== -1) v.trail.setLatLngs([]);
+        if (v.n !== -1) {
+          v.trail.setLatLngs([]);
+          for (const l of v.speed) l.setLatLngs([]);
+        }
         v.n = -1;
         continue;
       }
@@ -451,7 +479,14 @@ export function initSim({ map, store, toast, race, stories }) {
       const el = box?.querySelector('.sim-boat');
       if (el) el.style.transform = `translate(-50%,-50%) rotate(${axis + b.heading}deg)`;
       if (force || b.trail.length !== v.n) {
-        v.trail.setLatLngs([...b.trail, b].map(toLL));
+        const pts = [...b.trail, { u: b.u, v: b.v, s: b.sog }];
+        v.trail.setLatLngs(pts.map(toLL));
+        if (v.speed.length) {
+          // one multi-line per colour band: each piece coloured by its speed
+          const bands = SPEED_COLOURS.map(() => []);
+          for (let i = 1; i < pts.length; i++) bands[speedBand((pts[i - 1].s + pts[i].s) / 2)].push([toLL(pts[i - 1]), toLL(pts[i])]);
+          v.speed.forEach((l, k) => l.setLatLngs(bands[k]));
+        }
         v.n = b.trail.length;
       }
     }

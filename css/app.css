@@ -863,3 +863,9 @@ label.check[hidden] { display: none; }
 :root[data-night='1'] .sim-bar { background: rgba(0, 0, 0, 0.92); }
 .sim-eye { width: auto; min-height: 0; padding: 0 4px; margin-right: 4px; background: transparent; border: none; font-size: 14px; line-height: 1; cursor: pointer; }
 .sim-tbl tr.sim-hidden td { opacity: 0.45; }
+/* speed key for the coloured trails (in the playback bar) */
+.sim-speedkey { flex: 1 0 100%; display: flex; align-items: center; gap: 0; font: 600 11px/1 system-ui, sans-serif; color: #dfe9f3; }
+.sim-speedkey[hidden] { display: none; }
+.sim-speedkey span { margin: 0 4px; }
+.sim-speedkey span:first-child { margin-left: 0; margin-right: 6px; }
+.sim-speedkey i { display: inline-block; width: 18px; height: 6px; }

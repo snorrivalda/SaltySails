@@ -630,7 +630,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       ocs: false,
       wasOcs: false,
       go: false,
-      trail: [{ u: pos.u, v: pos.v }],
+      trail: [{ u: pos.u, v: pos.v, s: 0 }], // s = speed over the ground there (kn)
       avgDir: w.dir,
       wind: w,
       shadowLoss: 0,
@@ -1129,7 +1129,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     b.u += (c.du * dt) / 3600;
     b.v += (c.dv * dt) / 3600;
     const last = b.trail[b.trail.length - 1];
-    if (Math.hypot(b.u - last.u, b.v - last.v) > 0.006) b.trail.push({ u: b.u, v: b.v });
+    if (Math.hypot(b.u - last.u, b.v - last.v) > 0.004) b.trail.push({ u: b.u, v: b.v, s: b.sog ?? 0 });
 
     // Progress: start, mark roundings, finish.
     const tNew = t + dt / 60;

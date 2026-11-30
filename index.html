@@ -41,6 +41,7 @@
       </select>
       <span id="sim-clock" class="sim-clock">0:00</span>
       <button id="sim-tack" class="sim-tack" hidden>TACK</button>
+      <div id="sim-speedkey" class="sim-speedkey" hidden></div>
     </div>
     <div id="sim-bar-stories" class="sim-bar-row" hidden>
       <button id="st-play" class="primary">▶ Play</button>
@@ -348,6 +349,7 @@
         </div>
         <label class="check"><input type="checkbox" id="sim-autolay"> <span><b>Tack on the laylines for me</b> — your boat tacks (or gybes) by itself when it can lay the mark, instead of sailing past until you press TACK.</span></label>
         <p class="muted small">Tack and gybe efficiency — for your boat and, separately, for all the computer boats: how well the tack (or gybe) is sailed — how much speed is kept through it, how quickly it's done, and how long it then takes to get back on the right course and up to full speed. 50% is normal club sailing; below that the boat sails off course and slow for longer after each tack, up to about 5 minutes at 0% (a beginner who stalls the boat and bears away too far). The spinnaker / ease-sheets setting is how long your boat is slow after the windward mark while the spinnaker goes up (29er) or while you bear away and ease the sheets.</p>
+          <label class="check"><input type="checkbox" id="sim-speedtrails"> <span><b>Speed on the trails</b> — each boat's track coloured by its speed, red (slow) to blue (fast), over a faint band in the boat's own colour. Shows where boats lost speed: tacks, holes, the lee of the land, bad air.</span></label>
           <label class="check"><input type="checkbox" id="sim-shadow"> <span><b>Wind shadow</b> — each boat takes wind from the boats close behind it (dark cones). Boats tack away to find clear air.</span></label>
           <div id="sim-fleet" class="sim-fleet"></div>
           <p class="muted small">A simple model for teaching, not a weather forecast: the wind and current are made up to show one effect at a time. Every boat in a race is the same type; only the decisions differ. Fast boats like the 29er need a longer course (about a 1 NM beat) for the shifts to matter. Tap 👁 in the leaderboard to hide a boat from the chart (it keeps racing). Space bar or T works the big button on a keyboard. Marks are rounded to port (the right-hand gate mark, 4s, to starboard). Near Reykjavík, in Breiðafjörður and along the south-west coast every boat — yours too — tacks or gybes off the shore by itself.</p>
