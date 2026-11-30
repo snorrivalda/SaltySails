@@ -30,9 +30,12 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
   let startAt = store.get('raceStartAt', null); // countdown target (ms)
   const layer = L.layerGroup();
   let simMode = false;
+  const listeners = [];
   const save = () => {
     store.set('raceCourses', courses);
     store.set('raceActive', course?.id ?? null);
+    // let the simulator know (it restarts a lesson when its course is moved or changed)
+    for (const fn of listeners) fn(course);
   };
 
   // ------------------------------------------------------------------ setup form
@@ -324,9 +327,8 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
         .addTo(layer);
       void marker;
     }
-    // handle to drag the whole course
-    if (!simMode)
-      L.marker(ll(courseCentre()), {
+    // handle to drag the whole course (also in the simulator)
+    L.marker(ll(courseCentre()), {
         draggable: true,
         autoPan: true,
         zIndexOffset: 500,
@@ -434,10 +436,14 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
     layer,
     render,
     getCourse: () => course,
+    /** Call fn(course) whenever the course is changed, moved or another one chosen. */
+    onChange(fn) {
+      listeners.push(fn);
+    },
     getBoat: () => ({ ...boat }),
     /** A short windward–leeward course for training, laid at `centre`. */
     createTrainingCourse(centre, twd = 0) {
-      const c = buildCourse({ type: 'wl', committee: centre, twd: norm360(twd), legNm: 0.5, lineM: 100, laps: 2 });
+      const c = buildCourse({ type: 'training', committee: centre, twd: norm360(twd), legNm: 0.5, lineM: 100, laps: 2 });
       course = { ...c, id: Math.random().toString(36).slice(2, 9), name: 'Training course', tws: null, current: null, startTime: Date.now() };
       courses.push(course);
       save();

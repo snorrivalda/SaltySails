@@ -525,6 +525,18 @@ export function initSim({ map, store, toast, race, stories }) {
   // Lessons (on the Race-tab course) or Stories (real passages on the chart).
   let tabOn = false;
   let mode = store.get('simMode', 'lessons');
+  /** The course was moved or changed on the chart: restart the lesson on it (keep the view). */
+  let courseTimer = null;
+  function onCourseChanged(course) {
+    if (!active || !course) return;
+    clearTimeout(courseTimer);
+    courseTimer = setTimeout(() => {
+      if (active && courseKey(race.getCourse()) !== simKey) reset();
+    }, 50);
+  }
+
+  race.onChange?.(onCourseChanged);
+
   function setLessons(on) {
     if (on === active) return;
     active = on;
