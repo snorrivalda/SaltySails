@@ -839,3 +839,9 @@ body:not(.sar) [data-sar] { display: none !important; }
 .st-thermal { background: rgba(248, 150, 30, 0.85); color: #000; }
 .st-bl { transform: translate(8px, -22px); white-space: nowrap; }
 .st-ca b { background: transparent; text-shadow: 0 0 3px #000, 0 0 2px #000; }
+/* Story map: wind / current switches */
+.st-toggles { display: flex; flex-direction: column; background: #fff; }
+.st-toggles a.st-toggle { width: auto; height: auto; min-width: 64px; line-height: 1; padding: 9px 10px; font: 700 13px/1 system-ui, sans-serif; color: #0b2236; text-align: center; text-decoration: none; }
+.st-toggles a.st-toggle.on { background: var(--primary); color: #fff; }
+:root[data-night='1'] .st-toggles, :root[data-night='1'] .st-toggles a.st-toggle { background: #000; color: var(--text); }
+:root[data-night='1'] .st-toggles a.st-toggle.on { background: var(--primary); }

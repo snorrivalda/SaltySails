@@ -127,26 +127,29 @@ export function initStories({ map, store, race }) {
       pts.push([fb.lat, fb.lon]);
       v.trail.setLatLngs(pts);
     }
-    const show = $('st-layer').value;
-    // wind field
+    // wind field: small, see-through arrows so the boats and the coast stay clear
     for (const a of view.arrows) {
-      const w = world.windAt(a.p, f.t);
       const el = a.m.getElement()?.firstElementChild;
       if (!el) continue;
-      if (show === 'current') {
+      if (!shown.wind) {
         el.style.display = 'none';
         continue;
       }
-      const size = 14 + Math.min(18, w.kn * 1.1);
-      el.style.cssText = `width:${size}px;height:${size}px;fill:${windColour(w.kn)};transform:translate(-50%,-50%) rotate(${w.dir + 180}deg)`;
+      const w = world.windAt(a.p, f.t);
+      const size = 8 + Math.min(8, w.kn * 0.5);
+      el.style.cssText = `width:${size}px;height:${size}px;opacity:0.75;fill:${windColour(w.kn)};transform:translate(-50%,-50%) rotate(${w.dir + 180}deg)`;
     }
     // tidal streams over the whole area
     for (const a of view.cgrid) {
-      const c = world.currentAt(a.p, f.t);
       const el = a.m.getElement()?.firstElementChild;
       if (!el) continue;
-      const size = 14 + Math.min(18, c.kn * 9);
-      el.style.cssText = `display:${show === 'wind' ? 'none' : 'block'};width:${size}px;height:${size}px;opacity:${c.kn < 0.1 ? 0.12 : 0.95};transform:translate(-50%,-50%) rotate(${c.set}deg)`;
+      if (!shown.current) {
+        el.style.display = 'none';
+        continue;
+      }
+      const c = world.currentAt(a.p, f.t);
+      const size = 12 + Math.min(14, c.kn * 7);
+      el.style.cssText = `display:block;width:${size}px;height:${size}px;opacity:${c.kn < 0.1 ? 0.12 : 0.95};transform:translate(-50%,-50%) rotate(${c.set}deg)`;
       el.lastElementChild.textContent = c.kn >= 0.3 ? c.kn.toFixed(1) : '';
       el.lastElementChild.style.transform = `rotate(${-c.set}deg)`;
     }
@@ -157,7 +160,7 @@ export function initStories({ map, store, race }) {
       const c = world.currentAt(a.p, f.t);
       const el = a.m.getElement()?.firstElementChild;
       if (!el) continue;
-      el.style.cssText = `display:${show === 'wind' ? 'none' : 'block'};opacity:${c.kn < 0.3 ? 0.15 : 1};transform:translate(-50%,-50%) rotate(${c.set}deg)`;
+      el.style.cssText = `display:${shown.current ? 'block' : 'none'};opacity:${c.kn < 0.3 ? 0.15 : 1};transform:translate(-50%,-50%) rotate(${c.set}deg)`;
       el.lastElementChild.textContent = c.kn.toFixed(1);
       el.lastElementChild.style.transform = `rotate(${-c.set}deg)`;
       roughest = Math.max(roughest, c.kn);
@@ -267,11 +270,43 @@ export function initStories({ map, store, race }) {
   });
   $('st-speed').addEventListener('change', () => store.set('storySpeed', Number($('st-speed').value)));
   $('st-pause').addEventListener('change', () => store.set('storyPause', $('st-pause').checked));
-  $('st-layer').value = store.get('storyLayer', 'both');
-  $('st-layer').addEventListener('change', () => {
-    store.set('storyLayer', $('st-layer').value);
-    draw();
+  // On-map switches for the wind and current overlays (both off when the stories open).
+  const shown = { wind: false, current: false };
+  const Toggles = L.Control.extend({
+    options: { position: 'topleft' },
+    onAdd() {
+      const box = L.DomUtil.create('div', 'leaflet-bar st-toggles');
+      for (const [key, label, title] of [
+        ['wind', 'Wind', 'Show the wind on the chart'],
+        ['current', 'Current', 'Show the tidal streams on the chart'],
+      ]) {
+        const a = L.DomUtil.create('a', 'st-toggle', box);
+        a.href = '#';
+        a.role = 'button';
+        a.title = title;
+        a.textContent = label;
+        a.dataset.key = key;
+        a.setAttribute('aria-pressed', 'false');
+        L.DomEvent.on(a, 'click', (e) => {
+          L.DomEvent.preventDefault(e);
+          shown[key] = !shown[key];
+          a.classList.toggle('on', shown[key]);
+          a.setAttribute('aria-pressed', String(shown[key]));
+          draw();
+        });
+      }
+      L.DomEvent.disableClickPropagation(box);
+      return box;
+    },
   });
+  const toggles = new Toggles();
+  function resetToggles() {
+    shown.wind = shown.current = false;
+    toggles.getContainer()?.querySelectorAll('.st-toggle').forEach((a) => {
+      a.classList.remove('on');
+      a.setAttribute('aria-pressed', 'false');
+    });
+  }
   $('st-restart').addEventListener('click', () => {
     pause();
     idx = 0;
@@ -287,12 +322,15 @@ export function initStories({ map, store, race }) {
         raceWasOn = map.hasLayer(race.layer);
         if (raceWasOn) map.removeLayer(race.layer);
         layer.addTo(map);
+        toggles.addTo(map);
+        resetToggles();
         map.fitBounds(BOUNDS);
         if (!run) load().catch((e) => ($('st-chapter').textContent = `Could not load the story: ${e.message}`));
         else draw();
       } else {
         pause();
         map.removeLayer(layer);
+        toggles.remove();
         if (raceWasOn) race.layer.addTo(map);
       }
     },
