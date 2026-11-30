@@ -28,6 +28,22 @@ export function initSim({ map, store, toast, race, stories }) {
   let simKey = '';
   const courseKey = (c) => (c ? `${c.id}:${c.twd}:${JSON.stringify(c.marks)}` : '');
 
+  // Boats hidden from the chart (they keep racing): toggled from the leaderboard.
+  const hiddenBoats = new Set(store.get('simHidden', []));
+  // (on press, not release: the leaderboard is redrawn a few times a second)
+  const onEye = (e) => {
+    const btn = e.target.closest('.sim-eye');
+    if (!btn || (e.type === 'click' && e.detail !== 0)) return; // click only from the keyboard
+    e.preventDefault();
+    const id = btn.dataset.boat;
+    if (hiddenBoats.has(id)) hiddenBoats.delete(id);
+    else hiddenBoats.add(id);
+    store.set('simHidden', [...hiddenBoats]);
+    draw(true);
+  };
+  $('sim-board').addEventListener('pointerdown', onEye);
+  $('sim-board').addEventListener('click', onEye);
+
   // ------------------------------------------------------------------ controls
   for (const sc of SCENARIOS) $('sim-scenario').add(new Option(sc.title, sc.id));
   $('sim-scenario').value = store.get('simScenario', 'shifty');
@@ -274,11 +290,19 @@ export function initSim({ map, store, toast, race, stories }) {
     if (!sim || !view) return;
     const now = performance.now();
     const axis = geom.frame.axis;
-    // boats every frame
+    // boats every frame (hidden ones stay in the race but off the chart)
     for (const b of sim.boats) {
       const v = view.boats.get(b.id);
+      const hide = hiddenBoats.has(b.id);
+      const box = v.m.getElement();
+      if (box) box.style.display = hide ? 'none' : '';
+      if (hide) {
+        if (v.n !== -1) v.trail.setLatLngs([]);
+        v.n = -1;
+        continue;
+      }
       v.m.setLatLng(toLL(b));
-      const el = v.m.getElement()?.querySelector('.sim-boat');
+      const el = box?.querySelector('.sim-boat');
       if (el) el.style.transform = `translate(-50%,-50%) rotate(${axis + b.heading}deg)`;
       if (force || b.trail.length !== v.n) {
         v.trail.setLatLngs([...b.trail, b].map(toLL));
@@ -287,6 +311,7 @@ export function initSim({ map, store, toast, race, stories }) {
     }
     const live = new Set();
     for (const sh of sim.shadows()) {
+      if (hiddenBoats.has(sh.id)) continue;
       view.shadows.get(sh.id)?.setLatLngs(sh.pts.map(toLL));
       live.add(sh.id);
     }
@@ -320,7 +345,7 @@ export function initSim({ map, store, toast, race, stories }) {
     const startCell = (b) => (b.wasOcs && b.startedAt == null ? 'OCS' : b.startedAt == null ? '—' : `+${clock(b.startedAt)}${b.wasOcs ? ' OCS' : ''}`);
     $('sim-board').innerHTML = `<table class="rc-tbl sim-tbl"><thead><tr><th></th><th>Boat</th><th>Next</th><th>m</th><th>kn</th>${startLesson ? '<th>Start</th>' : ''}<th>Tacks</th><th>Last move</th></tr></thead><tbody>${rank
       .map(
-        (b, i) => `<tr${b.strategy === 'user' ? ' class="sim-me"' : ''}><td>${i + 1}</td><td><span class="sim-dot" style="background:${b.color}">${esc(b.short)}</span> ${esc(b.label)}${b.shadowLoss > 0.08 && b.finishedAt == null ? ' <span title="In another boat\'s wind shadow">💨</span>' : ''}</td>
+        (b, i) => `<tr class="${b.strategy === 'user' ? 'sim-me' : ''}${hiddenBoats.has(b.id) ? ' sim-hidden' : ''}"><td><button class="sim-eye" data-boat="${b.id}" aria-pressed="${!hiddenBoats.has(b.id)}" title="${hiddenBoats.has(b.id) ? 'Show this boat on the chart' : 'Hide this boat from the chart'}">${hiddenBoats.has(b.id) ? '◌' : '👁'}</button>${i + 1}</td><td><span class="sim-dot" style="background:${b.color}">${esc(b.short)}</span> ${esc(b.label)}${b.shadowLoss > 0.08 && b.finishedAt == null ? ' <span title="In another boat\'s wind shadow">💨</span>' : ''}</td>
         <td>${b.finishedAt != null ? `🏁 ${clock(b.finishedAt)}` : esc(nextName(b))}</td><td>${b.finishedAt != null ? '' : Math.round(b.dist * 1852)}</td>
         <td>${b.finishedAt != null ? '' : (b.sog ?? 0).toFixed(1)}</td>${startLesson ? `<td>${startCell(b)}</td>` : ''}<td>${b.tacks}</td>
         <td class="sim-why">${b.finishedAt == null && b.why && sim.t - b.whyAt < 3 ? `tacked: ${esc(b.why)}` : ''}</td></tr>`,

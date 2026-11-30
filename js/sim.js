@@ -91,8 +91,32 @@ export function boatSpeed(twa, tws, boat) {
   else if (a <= 90) v = boat.upSpeed + ((boat.reachSpeed - boat.upSpeed) * (a - boat.tackTwa)) / (90 - boat.tackTwa);
   else if (a <= boat.gybeTwa) v = boat.reachSpeed + ((boat.downSpeed - boat.reachSpeed) * (a - 90)) / (boat.gybeTwa - 90);
   else v = boat.downSpeed * (1 - (0.4 * (a - boat.gybeTwa)) / (180 - boat.gybeTwa));
-  const k = Math.min(1.1, Math.max(0, tws / 12) ** 0.6);
-  return v * k;
+  return v * windFactor(a, tws, boat);
+}
+
+/** Linear interpolation in a [[x, y], ...] table. */
+const interp = (table, x) => {
+  if (x <= table[0][0]) return table[0][1];
+  for (let i = 1; i < table.length; i++)
+    if (x <= table[i][0]) {
+      const [x0, y0] = table[i - 1];
+      const [x1, y1] = table[i];
+      return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
+    }
+  return table[table.length - 1][1];
+};
+
+/**
+ * How the boat's speed scales with the wind strength (1 at 12 kn). Boats with
+ * their own curves use the upwind one up to a beam reach and the downwind one
+ * from 110° (blended between); others get a generic curve.
+ */
+export function windFactor(twa, tws, boat) {
+  if (!boat.windUp) return Math.min(1.1, Math.max(0, tws / 12) ** 0.6);
+  const up = interp(boat.windUp, tws);
+  const down = interp(boat.windDown ?? boat.windUp, tws);
+  const f = Math.min(1, Math.max(0, (Math.abs(twa) - 90) / 20));
+  return up * (1 - f) + down * f;
 }
 
 // ---------------------------------------------------------------------------
@@ -106,6 +130,7 @@ export const STRATEGIES = {
   shifts: { label: 'Plays the shifts', color: '#9b5de5', short: 'S', tip: 'Always sails the tack that points closest to the mark (tacks on headers).' },
   pressure: { label: 'Looks for more wind', color: '#00b4d8', short: 'P', tip: 'Heads for the side with more wind; otherwise plays the shifts.' },
   current: { label: 'Plays the current', color: '#3a86ff', short: 'C', tip: 'Heads for the side where the current helps most (or hurts least); otherwise plays the shifts.' },
+  puffs: { label: 'Reads the puffs', color: '#06d6a0', short: 'W', tip: 'Looks upwind along both tacks and sails the one that leads into more wind on a lift.' },
   pin: { label: 'Pin end', color: '#e63946', short: 'P', tip: 'Starts at the pin (left) end, on time.', start: { f: 0.08, late: 0, early: 0 } },
   boatEnd: { label: 'Committee-boat end', color: '#2a9d8f', short: 'B', tip: 'Starts at the committee-boat (right) end, on time.', start: { f: 0.92, late: 0, early: 0 } },
   midline: { label: 'Middle, on time', color: '#f4a261', short: 'M', tip: 'Starts in the middle of the line, on time.', start: { f: 0.5, late: 0, early: 0 } },
@@ -168,6 +193,16 @@ export const SCENARIOS = [
     wind: { kn: 12, osc: { amp: 4, period: 8 }, puffs: { n: 12, kn: 8, deg: 12, r: 0.12 } },
   },
   {
+    id: 'cloudpuffs',
+    title: 'Puffs from clouds',
+    intro: 'Cumulus clouds drift over the course on a moderate breeze. Under each cloud a downdraft brings stronger wind down from higher up — usually a little veered — and spreads out over the water, so the wind fans out from the middle of the puff. On the right-hand side of a puff (looking upwind) the wind is backed, on the left-hand side it is veered, and at its front edge it blows hardest.',
+    watch: 'Turn on Wind and watch each puff (dark patch) fan out as it crosses the course. Which tack is lifted on each side of a puff? Follow the boat that reads the puffs.',
+    lesson: 'Look upwind for the puffs — the dark patches on the water under the clouds — and sail into them. Then sail the lifted tack: on the right-hand side of a puff (looking upwind) the wind is backed and port tack is lifted; on the left-hand side it is veered and starboard is lifted. If a puff hits you headed, tack. There is luck in puffs — one race the boat that reads them wins, the next a boat that just happened to be in the right place — but over many races reading the puffs wins.',
+    seed: 27,
+    fleet: ['left', 'right', 'middle', 'shifts', 'pressure', 'puffs'],
+    wind: { kn: 8, puffs: { n: 6, kn: 7, deg: 8, r: 0.3, fan: 0.6 } },
+  },
+  {
     id: 'tide',
     title: 'Tide against you',
     intro: 'The tidal current flows straight down the course, against you upwind. It is strongest in the deep water on the right and weakest in the shallows on the left. After 35 minutes the tide turns.',
@@ -186,7 +221,7 @@ export const SCENARIOS = [
     seed: 18,
     prestartMin: 1.5,
     fleet: ['pin', 'boatEnd', 'midline', 'late', 'early'],
-    wind: { kn: 10, dir: -10, osc: { amp: 7, period: 6, phase: 0.5 } },
+    wind: { kn: 10, dir: -10, osc: { amp: 7, period: 6, phase: 0.25 } },
   },
   {
     id: 'custom',
@@ -252,6 +287,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       r: P.r * (0.7 + 0.6 * rnd()),
       kn: P.kn * (0.6 + 0.6 * rnd()),
       deg: P.deg * (0.6 + 0.6 * rnd()),
+      fan: P.fan || 0,
     });
   }
   const puffRate = (sc.wind.kn * 0.9) / 60; // NM per minute, drifting down the course
@@ -259,7 +295,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
   function puffAt(p, t) {
     const L = area.uMax - area.uMin;
     const travelled = area.uMax - p.u0 + puffRate * t;
-    return { u: area.uMax - (((travelled % L) + L) % L), v: p.v, r: p.r, kn: p.kn, deg: p.deg };
+    return { u: area.uMax - (((travelled % L) + L) % L), v: p.v, r: p.r, kn: p.kn, deg: p.deg, fan: p.fan };
   }
 
   /** Sea-breeze front position across the course (v), or null before it starts. */
@@ -280,14 +316,36 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     }
     if (w.trendDeg) dir += w.trendDeg * clamp(t / (w.trendMin || 40), 0, 1);
     let kn = w.kn + (w.side?.kn || 0) * s;
+    // Cloud puffs fan out: add them as vectors (blowing towards), with an outflow from their centre.
+    let pu = 0;
+    let pv = 0;
     for (const p0 of puffs) {
       const p = puffAt(p0, t);
       const d2 = (u - p.u) ** 2 + (v - p.v) ** 2;
       if (d2 < p.r * p.r) {
         const f = 1 - d2 / (p.r * p.r);
-        kn += p.kn * f;
-        dir += p.deg * f;
+        if (p.fan) {
+          // stronger wind brought down from aloft (veered by p.deg)…
+          pu -= p.kn * f * Math.cos(rad(dir + p.deg));
+          pv -= p.kn * f * Math.sin(rad(dir + p.deg));
+          // …spreading out from where the downdraft hits the water
+          const r = Math.sqrt(d2);
+          if (r > 1e-6) {
+            const out = p.kn * p.fan * 2.6 * (r / p.r) * f;
+            pu += (out * (u - p.u)) / r;
+            pv += (out * (v - p.v)) / r;
+          }
+        } else {
+          kn += p.kn * f;
+          dir += p.deg * f;
+        }
       }
+    }
+    if (pu || pv) {
+      const tu = -kn * Math.cos(rad(dir)) + pu;
+      const tv = -kn * Math.sin(rad(dir)) + pv;
+      kn = Math.hypot(tu, tv);
+      dir = deg(Math.atan2(-tv, -tu));
     }
     kn = Math.max(0, kn);
     const front = frontAt(t);
@@ -522,7 +580,8 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     b.whyAt = sim.t;
     b.tack = -b.tack;
     b.lastTackAt = sim.t;
-    b.maneuverUntil = sim.t + TACK_SEC / 60;
+    // a tack or a gybe takes the boat's own time (a skiff's gybe costs more than an Optimist's tack)
+    b.maneuverUntil = sim.t + ((b.mode === 'down' ? boat.gybeSec : boat.tackSec) ?? TACK_SEC) / 60;
     b.tacks += 1;
   }
 
@@ -546,6 +605,24 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
         if (off > 0.3 * W) return [-1, 'back to the middle'];
         if (off < -0.3 * W) return [1, 'back to the middle'];
         return shifts();
+      }
+      case 'puffs': {
+        // Read the puffs: look further upwind on each side (where the next puffs are
+        // coming from) and head for the side with more wind; inside a puff, sail
+        // the lifted tack (the puff fans out, so one tack is lifted on each side).
+        const dirUp = up ? 1 : -1;
+        let L = 0;
+        let R = 0;
+        for (const du of [0.15, 0.3, 0.45])
+          for (const dv of [0.2, 0.35]) {
+            L += windAt(b.u + dirUp * du, b.v - dv, sim.t).kn;
+            R += windAt(b.u + dirUp * du, b.v + dv, sim.t).kn;
+          }
+        const margin = sc.wind.puffs?.worth ?? 4; // kn summed over the 6 samples
+        if (R - L > margin) return [1, 'towards the puffs on the right'];
+        if (L - R > margin) return [-1, 'towards the puffs on the left'];
+        const sh = shifts();
+        return sh[0] !== b.tack ? [sh[0], 'headed in the puff'] : sh;
       }
       case 'current': {
         // Compare the current along the way to the mark on each side of the boat.

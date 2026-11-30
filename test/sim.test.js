@@ -8,9 +8,12 @@ const course = buildCourse({ type: 'wl', committee: { lat: 64.15, lon: -22 }, tw
 const geom = courseGeometry(course);
 const FLEET = RACE_FLEET;
 const scenario = (id) => SCENARIOS.find((s) => s.id === id);
+// Fast skiffs sail a longer course (a 0.6 NM beat is over in a few minutes).
+const geomLong = courseGeometry(buildCourse({ type: 'wl', committee: { lat: 64.15, lon: -22 }, twd: 230, legNm: 1, lineM: 120, laps: 2 }));
 const raceWith = (id, boat = BOAT_PRESETS.dinghy, shadow = true) => {
   const sc = scenario(id);
-  const sim = createSim({ scenario: sc, geom, boat, fleet: sc.fleet ?? FLEET, shadow });
+  const g = boat === BOAT_PRESETS['29er'] && id !== 'start' ? geomLong : geom;
+  const sim = createSim({ scenario: sc, geom: g, boat, fleet: sc.fleet ?? FLEET, shadow });
   sim.runToEnd();
   return Object.fromEntries(sim.boats.map((b) => [b.id, b.finishedAt]));
 };
@@ -190,6 +193,61 @@ test('added current: drawn into the lesson, and the boat that plays the current 
   // 'none' removes the lesson's own current; 'lesson' (null) keeps it
   assert.equal(createSim({ scenario: scenario('tide'), geom, boat: BOAT_PRESETS.dinghy, fleet: ['left'], current: { preset: 'none' } }).scenario.current, null);
   assert.ok(createSim({ scenario: scenario('tide'), geom, boat: BOAT_PRESETS.dinghy, fleet: ['left'] }).scenario.current.kn > 0);
+});
+
+test('cloud puffs fan out: veered on the left of a puff, backed on the right, strongest at the front', () => {
+  const sc = { ...scenario('cloudpuffs'), wind: { kn: 8, puffs: { n: 1, kn: 7, deg: 8, r: 0.3, fan: 0.6 } } };
+  const sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS.dinghy, fleet: ['left'] });
+  const p = sim.puffs()[0];
+  const at = (du, dv) => sim.windAt(p.u + du * p.r, p.v + dv * p.r, 0);
+  assert.ok(at(0, -0.6).dir > at(0, 0).dir + 8, 'left side veered');
+  assert.ok(at(0, 0.6).dir < at(0, 0).dir - 8, 'right side backed');
+  assert.ok(at(-0.6, 0).kn > at(0.6, 0).kn + 3, 'front (downwind edge) strongest');
+  assert.ok(at(0, 0).kn > 8 + 3, 'stronger than the wind outside');
+});
+
+test('cloud puffs lesson: reading the puffs is the best way round (top three on any course, first in most)', () => {
+  let wins = 0;
+  let n = 0;
+  for (const legNm of [0.5, 0.8])
+    for (const twd of [0, 230]) {
+      const g = courseGeometry(buildCourse({ type: 'wl', committee: { lat: 64.15, lon: -22 }, twd, legNm, lineM: 100, laps: 2 }));
+      for (const k of ['optimist', 'ilca', 'dinghy', 'keelboat']) {
+        const sc = scenario('cloudpuffs');
+        const sim = createSim({ scenario: sc, geom: g, boat: BOAT_PRESETS[k], fleet: sc.fleet });
+        sim.runToEnd();
+        const order = sim.ranking().map((b) => b.id);
+        assert.ok(order.indexOf('puffs') <= 2, `${legNm} NM ${twd}° ${k}: ${order}`);
+        n++;
+        if (order[0] === 'puffs') wins++;
+      }
+    }
+  assert.ok(wins >= n / 2, `wins ${wins}/${n}`);
+});
+
+test('boat types: Optimist slowest, 29er fastest downwind at high angles; Optimist overpowered in a breeze, skiff planes', () => {
+  const { optimist: o, ilca: l } = BOAT_PRESETS;
+  const s9 = BOAT_PRESETS['29er'];
+  const vmgUp = (b, tws) => Math.max(...Array.from({ length: 60 }, (_, i) => boatSpeed(20 + i, tws, b) * Math.cos(((20 + i) * Math.PI) / 180)));
+  const vmgDown = (b, tws) => Math.max(...Array.from({ length: 90 }, (_, i) => -boatSpeed(90 + i, tws, b) * Math.cos(((90 + i) * Math.PI) / 180)));
+  for (const tws of [6, 12, 18]) {
+    assert.ok(vmgUp(o, tws) < vmgUp(l, tws) && vmgUp(l, tws) < vmgUp(s9, tws), `upwind order at ${tws} kn`);
+    assert.ok(vmgDown(o, tws) < vmgDown(l, tws) && vmgDown(l, tws) < vmgDown(s9, tws), `downwind order at ${tws} kn`);
+  }
+  // best downwind angle: the 29er sails much higher than the Optimist and the ILCA
+  const bestDown = (b) => {
+    let best = 0;
+    let at = 0;
+    for (let a = 90; a <= 180; a++) {
+      const v = -boatSpeed(a, 12, b) * Math.cos((a * Math.PI) / 180);
+      if (v > best) [best, at] = [v, a];
+    }
+    return at;
+  };
+  assert.ok(bestDown(s9) < 150 && bestDown(o) > 160 && bestDown(l) > 155);
+  assert.ok(boatSpeed(o.tackTwa, 20, o) < boatSpeed(o.tackTwa, 12, o), 'Optimist overpowered upwind in 20 kn');
+  assert.ok(boatSpeed(s9.gybeTwa, 20, s9) > 1.3 * boatSpeed(s9.gybeTwa, 12, s9), '29er planes downwind in a breeze');
+  assert.ok(o.tackSec < l.tackSec && l.tackSec < s9.gybeSec);
 });
 
 test('user boat waits for GO in the start lesson', () => {

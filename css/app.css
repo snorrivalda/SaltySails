@@ -861,3 +861,5 @@ label.check[hidden] { display: none; }
 .sim-bar .sim-tack { min-width: 90px; min-height: 48px; font-size: 18px; }
 .sim-bar #st-time { flex: 1 1 160px; min-width: 120px; margin: 0; }
 :root[data-night='1'] .sim-bar { background: rgba(0, 0, 0, 0.92); }
+.sim-eye { width: auto; min-height: 0; padding: 0 4px; margin-right: 4px; background: transparent; border: none; font-size: 14px; line-height: 1; cursor: pointer; }
+.sim-tbl tr.sim-hidden td { opacity: 0.45; }

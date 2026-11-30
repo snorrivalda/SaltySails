@@ -21,8 +21,56 @@ export const angleDiff = (a, b) => {
 // Boat performance (simple targets — edit to your boat)
 // ---------------------------------------------------------------------------
 
-/** Generic starting points, not class polars. Users should set their own numbers. */
+/**
+ * Targets for about 12 kn of wind: tacking angle and speed upwind, reaching
+ * speed, gybing angle and speed downwind, length. Not class polars — starting
+ * points to adjust. Optional: windUp / windDown, how speed scales with the wind
+ * strength ([tws, factor] points; 1 at 12 kn), and tackSec / gybeSec, how long a
+ * tack or gybe takes. Without them a generic curve is used.
+ */
 export const BOAT_PRESETS = {
+  optimist: {
+    label: 'Optimist',
+    tackTwa: 46,
+    upSpeed: 3.4,
+    reachSpeed: 4.4,
+    gybeTwa: 168, // runs almost dead downwind (often a little by the lee)
+    downSpeed: 4,
+    lengthM: 2.3,
+    tackSec: 5,
+    gybeSec: 5,
+    // small and light: quick in light air, overpowered and slower in a breeze
+    windUp: [[0, 0], [3, 0.45], [6, 0.78], [9, 0.96], [12, 1], [16, 0.93], [22, 0.8]],
+    windDown: [[0, 0], [3, 0.45], [6, 0.78], [9, 0.96], [12, 1], [16, 1], [22, 0.95]],
+  },
+  ilca: {
+    label: 'ILCA (Laser)',
+    tackTwa: 42,
+    upSpeed: 5.2,
+    reachSpeed: 7.5,
+    gybeTwa: 165, // sails by the lee downwind
+    downSpeed: 6.2,
+    lengthM: 4.2,
+    tackSec: 6,
+    gybeSec: 6,
+    // upwind it tops out once fully hiked; downwind it surfs and planes in a breeze
+    windUp: [[0, 0], [3, 0.4], [6, 0.72], [9, 0.92], [12, 1], [16, 1.03], [22, 1.03]],
+    windDown: [[0, 0], [3, 0.4], [6, 0.7], [9, 0.88], [12, 1], [16, 1.2], [22, 1.35]],
+  },
+  '29er': {
+    label: '29er (skiff)',
+    tackTwa: 40,
+    upSpeed: 6.6,
+    reachSpeed: 12.5,
+    gybeTwa: 140, // asymmetric spinnaker: sails high and fast downwind, gybing through ~80°
+    downSpeed: 11.5,
+    lengthM: 4.4,
+    tackSec: 8,
+    gybeSec: 9,
+    // planes as soon as there is breeze, and downwind it keeps getting faster
+    windUp: [[0, 0], [3, 0.35], [6, 0.68], [9, 0.9], [12, 1], [16, 1.05], [22, 1.05]],
+    windDown: [[0, 0], [3, 0.3], [6, 0.52], [9, 0.8], [12, 1], [16, 1.3], [22, 1.45]],
+  },
   dinghy: { label: 'Dinghy (generic)', tackTwa: 45, upSpeed: 4.5, reachSpeed: 6, gybeTwa: 150, downSpeed: 5, lengthM: 4.2 },
   sportboat: { label: 'Sportboat (generic)', tackTwa: 42, upSpeed: 6, reachSpeed: 8, gybeTwa: 145, downSpeed: 8.5, lengthM: 7 },
   keelboat: { label: 'Keelboat / cruiser-racer (generic)', tackTwa: 40, upSpeed: 6, reachSpeed: 7, gybeTwa: 155, downSpeed: 6.5, lengthM: 10 },
