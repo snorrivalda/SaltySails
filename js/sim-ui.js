@@ -3,6 +3,7 @@
 // computer boats (one per strategy) and, optionally, a boat you steer yourself.
 import { createSim, courseGeometry, SCENARIOS, STRATEGIES, RACE_FLEET } from './sim.js';
 import { BOAT_PRESETS } from './race.js';
+import { createFlowLayer } from './flow-layer.js';
 
 const esc = (s) => String(s ?? '').replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' })[c]);
 const clock = (min) => {
@@ -22,7 +23,6 @@ export function initSim({ map, store, toast, race, stories }) {
   let playing = false;
   let active = false;
   let lastFrame = 0;
-  let lastWind = 0;
   let lastBoard = 0;
   let view = null; // map objects for the current sim
   let simKey = '';
@@ -212,6 +212,7 @@ export function initSim({ map, store, toast, race, stories }) {
     simKey = courseKey(course);
     sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked, current: addedCurrent() });
     buildView();
+    flow.reset();
     draw(true);
     $('sim-play').textContent = '▶ Start';
   }
@@ -222,6 +223,28 @@ export function initSim({ map, store, toast, race, stories }) {
     return [q.lat, q.lon];
   };
 
+  // Wind and current as animated particles over the race area, with switches on the map.
+  const local = (p) => geom.frame.toLocal(p);
+  const flow = createFlowLayer(map, {
+    isSea: (p) => {
+      if (!sim || !geom) return false;
+      const q = local(p);
+      return q.u > geom.uMin - 0.5 && q.u < geom.uMax + 0.5 && Math.abs(q.v) < 1.8 * geom.W;
+    },
+    wind: (p) => {
+      const q = local(p);
+      const w = sim.windAt(q.u, q.v, sim.t);
+      return { dir: geom.frame.axis + w.dir, kn: w.kn };
+    },
+    current: (p) => {
+      const q = local(p);
+      const c = sim.currentAt(q.u, q.v, sim.t);
+      return { set: geom.frame.axis + c.set + (c.kn < 0 ? 180 : 0), kn: Math.abs(c.kn) };
+    },
+    hasCurrent: () => !!(sim?.scenario.current && (sim.scenario.current.kn || sim.scenario.current.sideKn)),
+    labelMin: 0.1,
+  });
+
   function clearView() {
     layer.clearLayers();
     view = null;
@@ -229,27 +252,7 @@ export function initSim({ map, store, toast, race, stories }) {
 
   function buildView() {
     const W = geom.W;
-    view = { arrows: [], currents: [], puffs: [], boats: new Map(), front: null, shadows: new Map() };
-    // wind grid
-    const cols = 7;
-    const rows = 8;
-    for (let i = 0; i < rows; i++)
-      for (let j = 0; j < cols; j++) {
-        const p = { u: geom.uMin - 0.2 + ((geom.uMax - geom.uMin + 0.4) * (i + 0.5)) / rows, v: -1.6 * W + (3.2 * W * (j + 0.5)) / cols };
-        const m = L.marker(toLL(p), { interactive: false, keyboard: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="sim-wa">${ARROW}<b></b></div>` }) }).addTo(layer);
-        view.arrows.push({ p, m });
-      }
-    // current arrows
-    if (sim.scenario.current && (sim.scenario.current.kn || sim.scenario.current.sideKn)) {
-      // in the gaps between the wind arrows
-      const span = geom.uMax - geom.uMin + 0.4;
-      for (const i of [2, 4, 6])
-        for (const j of [1, 3, 4, 6]) {
-          const p = { u: geom.uMin - 0.2 + (span * i) / rows, v: -1.6 * W + (3.2 * W * j) / cols };
-          const m = L.marker(toLL(p), { interactive: false, keyboard: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="sim-ca">${ARROW}<b></b></div>` }) }).addTo(layer);
-          view.currents.push({ p, m });
-        }
-    }
+    view = { puffs: [], boats: new Map(), front: null, shadows: new Map() };
     for (let i = 0; i < sim.puffs().length; i++)
       view.puffs.push(L.circle([0, 0], { radius: 10, stroke: false, fillColor: '#0b3d91', fillOpacity: 0.28, interactive: false }).addTo(layer));
     if (sim.scenario.wind.breeze) view.front = L.polyline([], { color: '#fff', weight: 2, dashArray: '8 6', opacity: 0.9, interactive: false }).addTo(layer);
@@ -296,27 +299,7 @@ export function initSim({ map, store, toast, race, stories }) {
       const f = sim.front();
       view.front.setLatLngs(f == null ? [] : [toLL({ u: geom.uMin - 0.5, v: f }), toLL({ u: geom.uMax + 0.5, v: f })]);
     }
-    if (force || now - lastWind > 250) {
-      lastWind = now;
-      for (const a of view.arrows) {
-        const w = sim.windAt(a.p.u, a.p.v, sim.t);
-        const el = a.m.getElement()?.firstElementChild;
-        if (!el) continue;
-        const size = 16 + Math.min(20, w.kn * 1.1);
-        el.style.cssText = `width:${size}px;height:${size}px;fill:${windColour(w.kn)};transform:translate(-50%,-50%) rotate(${axis + w.dir + 180}deg)`;
-        el.lastElementChild.textContent = Math.round(w.kn);
-        el.lastElementChild.style.transform = `rotate(${-(axis + w.dir + 180)}deg)`;
-      }
-      for (const a of view.currents) {
-        const c = sim.currentAt(a.p.u, a.p.v, sim.t);
-        const el = a.m.getElement()?.firstElementChild;
-        if (!el) continue;
-        const dirAbs = axis + c.set + (c.kn < 0 ? 180 : 0);
-        el.style.cssText = `opacity:${Math.abs(c.kn) < 0.05 ? 0.15 : 1};transform:translate(-50%,-50%) rotate(${dirAbs}deg)`;
-        el.lastElementChild.textContent = Math.abs(c.kn).toFixed(1);
-        el.lastElementChild.style.transform = `rotate(${-dirAbs}deg)`;
-      }
-    }
+    flow.changed(); // particles follow the wind and current of this moment
     if (force || now - lastBoard > 400) {
       lastBoard = now;
       board();
@@ -346,6 +329,7 @@ export function initSim({ map, store, toast, race, stories }) {
 
     const me = sim.boats.find((b) => b.strategy === 'user');
     $('sim-you').hidden = !me;
+    $('sim-tack').hidden = !me;
     if (me && me.leg === 0 && me.finishedAt == null) {
       // Before (and just after) the gun: time and distance to the line.
       const li = sim.lineInfo(me);
@@ -437,6 +421,42 @@ export function initSim({ map, store, toast, race, stories }) {
 
   describe();
 
+  /**
+   * The playback bar lives on the map (so it works with the panel collapsed):
+   * shown only on the Sim tab, just above the panel.
+   */
+  function placeBar() {
+    const bar = $('sim-bar');
+    bar.hidden = !tabOn;
+    $('sim-bar-lessons').hidden = mode !== 'lessons';
+    $('sim-bar-stories').hidden = mode !== 'stories';
+    if (!tabOn) return liftScale();
+    const sheet = $('sheet').getBoundingClientRect();
+    bar.style.bottom = `${Math.max(8, window.innerHeight - sheet.top + 8)}px`;
+    liftScale();
+  }
+  /** Keep the map's scale bar (bottom left) clear of the playback bar. */
+  function liftScale() {
+    const corner = map.getContainer().querySelector('.leaflet-bottom.leaflet-left');
+    if (!corner) return;
+    if (!tabOn) {
+      corner.style.marginBottom = '';
+      return;
+    }
+    const bar = $('sim-bar').getBoundingClientRect();
+    const box = corner.getBoundingClientRect();
+    const overlap = box.bottom - bar.top;
+    corner.style.marginBottom = `${Math.max(0, (parseFloat(corner.style.marginBottom) || 0) + overlap + 6)}px`;
+  }
+  window.addEventListener('resize', placeBar);
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(placeBar);
+    ro.observe($('sheet'));
+    ro.observe($('sim-bar'));
+  }
+  $('sheet').addEventListener('transitionend', placeBar);
+  $('sheet-toggle').addEventListener('click', () => setTimeout(placeBar, 60));
+
   // Lessons (on the Race-tab course) or Stories (real passages on the chart).
   let tabOn = false;
   let mode = store.get('simMode', 'lessons');
@@ -446,6 +466,7 @@ export function initSim({ map, store, toast, race, stories }) {
     if (on) {
       race.setSimMode(true);
       layer.addTo(map);
+      flow.add();
       const course = race.getCourse();
       // Start afresh if the course was changed on the Race tab since last time.
       if (!sim || courseKey(course) !== simKey) reset();
@@ -453,6 +474,7 @@ export function initSim({ map, store, toast, race, stories }) {
     } else {
       pause();
       map.removeLayer(layer);
+      flow.remove();
       race.setSimMode(false);
     }
   }
@@ -463,6 +485,7 @@ export function initSim({ map, store, toast, race, stories }) {
     $('sim-mode-stories').setAttribute('aria-pressed', String(m === 'stories'));
     $('sim-lessons').hidden = m !== 'lessons';
     $('sim-stories').hidden = m !== 'stories';
+    placeBar();
     if (tabOn) {
       // switch off the old mode first so its map layers go before the new ones come
       if (m === 'lessons') stories?.setActive(false);
@@ -481,6 +504,7 @@ export function initSim({ map, store, toast, race, stories }) {
     /** Called when the Sim tab is shown or hidden. */
     setActive(on) {
       tabOn = on;
+      placeBar();
       setLessons(on && mode === 'lessons');
       stories?.setActive(on && mode === 'stories');
     },

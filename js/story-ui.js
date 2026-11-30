@@ -4,6 +4,7 @@
 import { makeCoast, STORIES, runStory, storyClock, thermalFactor, REGIONS } from './story.js';
 import { distanceNm, norm360, destination } from './geo.js';
 import { HULL } from './sim-ui.js';
+import { createFlowLayer } from './flow-layer.js';
 
 const esc = (s) => String(s ?? '').replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' })[c]);
 const STATE_TEXT = {
@@ -53,6 +54,7 @@ export function initStories({ map, store, race }) {
     idx = 0;
     shownChapter = -1;
     build();
+    flow.reset();
     draw();
   }
 
@@ -65,241 +67,24 @@ export function initStories({ map, store, race }) {
   }
 
   // ------------------------------------------------------------------ map objects
-  const GRID_PX = 56; // spacing of the wind (and current) arrows on screen
-
-  /** Visible height of the map (the panel covers the bottom of it). */
-  function visibleHeight() {
-    const size = map.getSize();
-    const mapBox = map.getContainer().getBoundingClientRect();
-    const sheet = document.getElementById('sheet')?.getBoundingClientRect();
-    return size.y - (sheet ? Math.max(0, mapBox.bottom - sheet.top) : 0);
-  }
   const inData = (p) => {
     const bb = coast?.bbox;
     return !bb || (p.lat > bb.s && p.lat < bb.n && p.lon > bb.w && p.lon < bb.e);
   };
+  // Wind and tidal streams as animated particles, with Wind / Current switches on the map.
+  const flow = createFlowLayer(map, {
+    isSea: (p) => !!coast && inData(p) && !coast.isLand(p),
+    wind: (p) => run.world.windAt(p, run.frames[idx].t),
+    current: (p) => run.world.currentAt(p, run.frames[idx].t),
+    hasCurrent: () => !!run?.story.tide,
+  });
 
-  /** Stream-speed labels on an even screen grid over the visible sea, rebuilt on pan/zoom. */
-  function buildGrid() {
-    if (!view?.grid) return;
-    view.grid.clearLayers();
-    view.cgrid = [];
-    if (!run.story.tide) return;
-    const size = map.getSize();
-    const H = visibleHeight();
-    const icon = L.divIcon({ className: '', iconSize: [0, 0], html: '<div class="st-kn"></div>' });
-    for (let y = GRID_PX / 2; y < H; y += GRID_PX)
-      for (let x = GRID_PX / 2; x < size.x; x += GRID_PX) {
-        const ll = map.containerPointToLatLng([x, y]);
-        const p = { lat: ll.lat, lon: ll.lng };
-        if (inData(p) && !coast.isLand(p)) view.cgrid.push({ p, m: L.marker(ll, { interactive: false, keyboard: false, icon }).addTo(view.grid) });
-      }
-  }
-
-  // ------------------------------------------------------------------ flow particles
-  /**
-   * Wind and tidal-stream particles on a canvas, like the Wx layer: the fields
-   * are sampled on a fine screen grid for the current story moment, and the
-   * particles drift through them leaving short fading trails.
-   */
-  const flow = (() => {
-    let canvas = null;
-    let ctx = null;
-    let raf = 0;
-    let t = 0;
-    let sampledT = NaN;
-    let lastSample = 0;
-    let W = 0;
-    let H = 0;
-    const CELL = 12;
-    let cw = 0;
-    let field = null; // { wu, wv, wk, cu, cv, ck } per cell
-    let windPs = [];
-    let curPs = [];
-    const spawn = (p) => {
-      p.x = Math.random() * W;
-      p.y = Math.random() * H;
-      p.age = Math.floor(Math.random() * 60);
-      return p;
-    };
-    function size() {
-      if (!canvas) return;
-      const s = map.getSize();
-      W = s.x;
-      H = Math.max(0, visibleHeight());
-      canvas.width = W;
-      canvas.height = s.y;
-      L.DomUtil.setPosition(canvas, map.containerPointToLayerPoint([0, 0]));
-      windPs = Array.from({ length: Math.min(700, Math.round((W * H) / 900)) }, () => spawn({}));
-      curPs = Array.from({ length: Math.min(500, Math.round((W * H) / 1400)) }, () => spawn({}));
-      sampledT = NaN;
-    }
-    function sample() {
-      if (!run || !coast) return;
-      const { world } = run;
-      cw = Math.ceil(W / CELL) + 1;
-      const ch = Math.ceil(H / CELL) + 1;
-      const n = cw * ch;
-      field = { wu: new Float32Array(n), wv: new Float32Array(n), wk: new Float32Array(n), cu: new Float32Array(n), cv: new Float32Array(n), ck: new Float32Array(n) };
-      for (let j = 0; j < ch; j++)
-        for (let i = 0; i < cw; i++) {
-          const k = j * cw + i;
-          const ll = map.containerPointToLatLng([i * CELL, j * CELL]);
-          const p = { lat: ll.lat, lon: ll.lng };
-          if (!inData(p) || coast.isLand(p)) {
-            field.wk[k] = field.ck[k] = NaN;
-            continue;
-          }
-          if (shown.wind) {
-            const w = world.windAt(p, t);
-            const to = ((w.dir + 180) * Math.PI) / 180; // blows towards
-            field.wu[k] = Math.sin(to) * w.kn;
-            field.wv[k] = -Math.cos(to) * w.kn; // screen y grows downwards
-            field.wk[k] = w.kn;
-          }
-          if (shown.current && run.story.tide) {
-            const c = world.currentAt(p, t);
-            const to = (c.set * Math.PI) / 180;
-            field.cu[k] = Math.sin(to) * c.kn;
-            field.cv[k] = -Math.cos(to) * c.kn;
-            field.ck[k] = c.kn;
-          }
-        }
-      sampledT = t;
-      lastSample = performance.now();
-    }
-    const WIND_COLOURS = ['#b8c7d6', '#8ecae6', '#52b788', '#ffd166', '#f8961e', '#e63946'];
-    const windBucket = (kn) => (kn < 4 ? 0 : kn < 7 ? 1 : kn < 10 ? 2 : kn < 13 ? 3 : kn < 17 ? 4 : 5);
-    function step(ps, u, v, kn, speedK, maxAge, paths, bucketOf) {
-      for (const p of ps) {
-        const k = Math.round(p.y / CELL) * cw + Math.round(p.x / CELL);
-        const s = kn[k];
-        if (!(s > 0.05) || p.age++ > maxAge || p.x < 0 || p.y < 0 || p.x > W || p.y > H) {
-          spawn(p);
-          p.age = 0;
-          continue;
-        }
-        const path = paths[bucketOf(s)];
-        path.push(p.x, p.y);
-        p.x += u[k] * speedK;
-        p.y += v[k] * speedK;
-        path.push(p.x, p.y);
-      }
-    }
-    function frame() {
-      raf = 0;
-      if (!active || (!shown.wind && !shown.current) || document.hidden) return;
-      // refresh the field when the story moves on (at most ~4 times a second)
-      if (t !== sampledT && performance.now() - lastSample > 250) sample();
-      if (field) {
-        ctx.globalCompositeOperation = 'destination-in';
-        ctx.fillStyle = 'rgba(0,0,0,0.9)';
-        ctx.fillRect(0, 0, W, H);
-        ctx.globalCompositeOperation = 'source-over';
-        if (shown.wind) {
-          const paths = WIND_COLOURS.map(() => []);
-          step(windPs, field.wu, field.wv, field.wk, 0.12, 70, paths, windBucket);
-          ctx.lineWidth = 1.3;
-          paths.forEach((pts, b) => {
-            if (!pts.length) return;
-            ctx.strokeStyle = WIND_COLOURS[b];
-            ctx.beginPath();
-            for (let i = 0; i < pts.length; i += 4) {
-              ctx.moveTo(pts[i], pts[i + 1]);
-              ctx.lineTo(pts[i + 2], pts[i + 3]);
-            }
-            ctx.stroke();
-          });
-        }
-        if (shown.current && run?.story.tide) {
-          const paths = [[], [], []];
-          step(curPs, field.cu, field.cv, field.ck, 0.8, 100, paths, (kn) => (kn < 0.6 ? 0 : kn < 1.5 ? 1 : 2));
-          const cols = ['rgba(29,78,216,0.45)', 'rgba(29,78,216,0.8)', 'rgba(10,40,160,1)'];
-          ctx.lineWidth = 2.2;
-          paths.forEach((pts, b) => {
-            if (!pts.length) return;
-            ctx.strokeStyle = cols[b];
-            ctx.beginPath();
-            for (let i = 0; i < pts.length; i += 4) {
-              ctx.moveTo(pts[i], pts[i + 1]);
-              ctx.lineTo(pts[i + 2], pts[i + 3]);
-            }
-            ctx.stroke();
-          });
-        }
-      }
-      raf = requestAnimationFrame(frame);
-    }
-    const start = () => {
-      if (!raf) raf = requestAnimationFrame(frame);
-    };
-    return {
-      add() {
-        if (!map.getPane('storyflow')) {
-          map.createPane('storyflow');
-          map.getPane('storyflow').style.zIndex = 420;
-          map.getPane('storyflow').style.pointerEvents = 'none';
-        }
-        canvas = L.DomUtil.create('canvas', 'st-flow', map.getPane('storyflow'));
-        ctx = canvas.getContext('2d');
-        size();
-        start();
-      },
-      remove() {
-        cancelAnimationFrame(raf);
-        raf = 0;
-        canvas?.remove();
-        canvas = null;
-      },
-      /** The map moved: hide until it settles, then resample. */
-      hide() {
-        if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
-        field = null;
-      },
-      reset() {
-        if (!canvas) return;
-        size();
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        sample();
-        start();
-      },
-      setTime(tt) {
-        t = tt;
-        if (!canvas) return;
-        if (!shown.wind && !shown.current) ctx.clearRect(0, 0, canvas.width, canvas.height);
-        else if (!field) sample();
-        start();
-      },
-      toggled() {
-        if (!canvas) return;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        sample();
-        start();
-      },
-    };
-  })();
-  document.addEventListener('visibilitychange', () => active && flow.setTime(run ? run.frames[idx].t : 0));
-
-  let gridTimer = null;
-  const onMapMove = () => {
-    clearTimeout(gridTimer);
-    gridTimer = setTimeout(() => {
-      if (!active || !run) return;
-      buildGrid();
-      flow.reset();
-      draw();
-    }, 120);
-  };
-  const onMoveStart = () => flow.hide();
   function build() {
     layer.clearLayers();
     const { story } = run;
-    view = { arrows: [], currents: [], cgrid: [], boats: new Map() };
+    view = { boats: new Map() };
     // Landmælingar's coastline, so the story reads even without the chart.
     L.polyline(coast.lines, { color: '#3d2b1f', weight: 1.5, opacity: 0.8, interactive: false }).addTo(layer);
-    // Wind and current arrows: an even grid on the screen, rebuilt on pan/zoom.
-    view.grid = L.layerGroup().addTo(layer);
-    buildGrid();
     // Each tidal race: a rough-water ring and a live label (sampled at a few points).
     const zones = story.tide?.zones ?? [];
     view.zones = zones.map((z) => {
@@ -359,15 +144,8 @@ export function initStories({ map, store, race }) {
       pts.push([fb.lat, fb.lon]);
       v.trail.setLatLngs(pts);
     }
-    // wind and current: animated particles (field refreshed for this moment)
-    flow.setTime(f.t);
-    // stream speeds written on a sparse grid
-    for (const a of view.cgrid) {
-      const el = a.m.getElement()?.firstElementChild;
-      if (!el) continue;
-      const c = shown.current ? world.currentAt(a.p, f.t) : null;
-      el.textContent = c && c.kn >= 0.6 ? c.kn.toFixed(1) : '';
-    }
+    // wind and current particles: resample for this moment
+    flow.changed();
     // tidal races: arrows, rough water and a live label
     for (const zv of view.zones) {
       let roughest = 0;
@@ -503,44 +281,6 @@ export function initStories({ map, store, race }) {
   });
   $('st-speed').addEventListener('change', () => store.set('storySpeed', Number($('st-speed').value)));
   $('st-pause').addEventListener('change', () => store.set('storyPause', $('st-pause').checked));
-  // On-map switches for the wind and current overlays (both off when the stories open).
-  const shown = { wind: false, current: false };
-  const Toggles = L.Control.extend({
-    options: { position: 'topleft' },
-    onAdd() {
-      const box = L.DomUtil.create('div', 'leaflet-bar st-toggles');
-      for (const [key, label, title] of [
-        ['wind', 'Wind', 'Show the wind on the chart'],
-        ['current', 'Current', 'Show the tidal streams on the chart'],
-      ]) {
-        const a = L.DomUtil.create('a', 'st-toggle', box);
-        a.href = '#';
-        a.role = 'button';
-        a.title = title;
-        a.textContent = label;
-        a.dataset.key = key;
-        a.setAttribute('aria-pressed', 'false');
-        L.DomEvent.on(a, 'click', (e) => {
-          L.DomEvent.preventDefault(e);
-          shown[key] = !shown[key];
-          a.classList.toggle('on', shown[key]);
-          a.setAttribute('aria-pressed', String(shown[key]));
-          flow.toggled();
-          draw();
-        });
-      }
-      L.DomEvent.disableClickPropagation(box);
-      return box;
-    },
-  });
-  const toggles = new Toggles();
-  function resetToggles() {
-    shown.wind = shown.current = false;
-    toggles.getContainer()?.querySelectorAll('.st-toggle').forEach((a) => {
-      a.classList.remove('on');
-      a.setAttribute('aria-pressed', 'false');
-    });
-  }
   $('st-restart').addEventListener('click', () => {
     pause();
     idx = 0;
@@ -556,21 +296,14 @@ export function initStories({ map, store, race }) {
         raceWasOn = map.hasLayer(race.layer);
         if (raceWasOn) map.removeLayer(race.layer);
         layer.addTo(map);
-        map.on('moveend resize', onMapMove);
-        map.on('movestart zoomstart', onMoveStart);
         flow.add();
-        toggles.addTo(map);
-        resetToggles();
         if (run) fit(run.story.bounds);
         if (!run) load().catch((e) => ($('st-chapter').textContent = `Could not load the story: ${e.message}`));
         else draw();
       } else {
         pause();
         map.removeLayer(layer);
-        map.off('moveend resize', onMapMove);
-        map.off('movestart zoomstart', onMoveStart);
         flow.remove();
-        toggles.remove();
         if (raceWasOn) race.layer.addTo(map);
       }
     },

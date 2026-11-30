@@ -30,6 +30,29 @@
 
   <main id="map" aria-label="Chart"></main>
 
+  <!-- Simulator playback, on the map so it works with the panel collapsed -->
+  <div id="sim-bar" class="sim-bar" hidden>
+    <div id="sim-bar-lessons" class="sim-bar-row">
+      <button id="sim-play" class="primary">▶ Start</button>
+      <button id="sim-reset" title="Start the lesson again">⟲</button>
+      <button id="sim-skip" title="Sail the computer boats to the finish now">⏭</button>
+      <select id="sim-speed" aria-label="Speed">
+        <option value="1">×1</option><option value="5">×5</option><option value="10">×10</option><option value="20">×20</option><option value="60">×60</option>
+      </select>
+      <span id="sim-clock" class="sim-clock">0:00</span>
+      <button id="sim-tack" class="sim-tack" hidden>TACK</button>
+    </div>
+    <div id="sim-bar-stories" class="sim-bar-row" hidden>
+      <button id="st-play" class="primary">▶ Play</button>
+      <button id="st-restart" title="Back to the start">⏮</button>
+      <select id="st-speed" aria-label="Speed">
+        <option value="600">10 min/s</option><option value="1800">30 min/s</option><option value="3600">1 h/s</option><option value="10800">3 h/s</option>
+      </select>
+      <span id="st-clock" class="sim-clock"></span>
+      <input id="st-time" type="range" min="0" max="0" value="0" aria-label="Time in the story">
+    </div>
+  </div>
+
   <div id="map-controls">
     <button id="follow" class="fab" title="Follow own ship" aria-pressed="true">⌖</button>
     <button id="mob" class="fab mob" title="Man overboard: mark position now">MOB</button>
@@ -287,17 +310,7 @@
           <button id="sim-lay" class="primary">Lay a training course at the chart centre</button>
         </div>
         <div id="sim-main">
-          <div class="row sim-controls">
-            <button id="sim-play" class="primary">▶ Start</button>
-            <button id="sim-reset">⟲ Reset</button>
-            <select id="sim-speed" aria-label="Speed">
-              <option value="1">×1</option><option value="5">×5</option><option value="10">×10</option><option value="20">×20</option><option value="60">×60</option>
-            </select>
-            <button id="sim-skip" title="Sail the computer boats to the finish now">⏭</button>
-            <span id="sim-clock" class="sim-clock">0:00</span>
-          </div>
           <div id="sim-you" class="sim-you" hidden>
-            <button id="sim-tack" class="sim-tack">TACK</button>
             <div id="sim-you-info" class="small"></div>
           </div>
           <p class="sim-key small">Wind kn
@@ -317,15 +330,6 @@
       <div id="sim-stories" hidden>
         <label>Story <select id="st-story"></select></label>
         <p id="st-intro" class="sim-intro"></p>
-        <div class="row sim-controls">
-          <button id="st-play" class="primary">▶ Play</button>
-          <button id="st-restart" title="Back to the start">⏮</button>
-          <select id="st-speed" aria-label="Speed">
-            <option value="600">10 min / s</option><option value="1800">30 min / s</option><option value="3600">1 h / s</option><option value="10800">3 h / s</option>
-          </select>
-          <span id="st-clock" class="sim-clock"></span>
-        </div>
-        <input id="st-time" type="range" min="0" max="0" value="0" aria-label="Time in the story">
         <div id="st-chapter" class="st-chapter"></div>
         <div id="st-boats"></div>
         <label class="check"><input type="checkbox" id="st-pause"> Pause at each chapter</label>
