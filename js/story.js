@@ -142,7 +142,7 @@ export function makeCoast(json) {
       }
     }
   }
-  return { isLand, nearest, rings, lines };
+  return { isLand, nearest, rings, lines, bbox: json.bbox };
 }
 
 // ---------------------------------------------------------------------------
@@ -154,13 +154,13 @@ export const ROST_ZONE = { name: 'Reykjanesröst', lat: 63.785, lon: -22.83, rNm
 /** Garðskagaröst, off Garðskagi: a smaller race, in step with Reykjanesröst. */
 export const GARDSKAGI_ZONE = { name: 'Garðskagaröst', lat: 64.1, lon: -22.76, rNm: 1.8, axis: 20, share: 0.55, overfalls: true };
 const SW_RACES = [ROST_ZONE, GARDSKAGI_ZONE];
-const SW = { region: 'sw', bounds: [[63.33, -23.25], [64.25, -19.95]], grid: { lat: [63.38, 64.22, 0.07], lon: [-23.15, -20.0, 0.17] } };
+const SW = { region: 'sw', bounds: [[63.33, -23.25], [64.25, -19.95]] };
 
 /** A closed course sailed n times (route starts and ends at the start/finish). */
 const laps = (route, n) => [route[0], ...Array.from({ length: n }, () => route.slice(1)).flat()];
 
-const RVK_ENGEY = { region: 'reykjavik', bounds: [[64.155, -21.975], [64.19, -21.845]], grid: { lat: [64.156, 64.189, 0.0026], lon: [-21.972, -21.848, 0.0065] } };
-const RVK_SKERJA = { region: 'reykjavik', bounds: [[64.1, -22.06], [64.142, -21.92]], grid: { lat: [64.101, 64.141, 0.003], lon: [-22.058, -21.922, 0.007] } };
+const RVK_ENGEY = { region: 'reykjavik', bounds: [[64.155, -21.975], [64.19, -21.845]] };
+const RVK_SKERJA = { region: 'reykjavik', bounds: [[64.1, -22.06], [64.142, -21.92]] };
 
 const START = { lat: 64.168, lon: -21.985 }; // just outside Reykjavík harbour
 const FINISH = { lat: 63.452, lon: -20.27 }; // off the harbour mouth, Heimaey
@@ -252,7 +252,6 @@ export const STORIES = [
     id: 'breidafjordur',
     region: 'breidafjordur',
     bounds: [[65.06, -23.05], [65.41, -22.58]],
-    grid: { lat: [65.07, 65.405, 0.024], lon: [-23.04, -22.6, 0.06] },
     title: 'Breiðafjörður: among the islands',
     intro:
       'Stykkishólmur to Flatey on a north-easterly breeze. You took the inside passage through the islands — the water looked smooth and the way sheltered. The winner sailed out into open water and up the west side. In Breiðafjörður, with one of the biggest tides in Iceland, the stream squeezes through the sounds between thousands of islands and skerries, and every island throws a wind shadow.',

@@ -65,33 +65,63 @@ export function initStories({ map, store, race }) {
   }
 
   // ------------------------------------------------------------------ map objects
+  const GRID_PX = 56; // spacing of the wind (and current) arrows on screen
+
+  /**
+   * Lay the wind arrows on an even screen grid over the visible sea, with the
+   * current arrows halfway between them — the same density at every zoom.
+   */
+  function buildGrid() {
+    if (!view?.grid) return;
+    view.grid.clearLayers();
+    view.arrows = [];
+    view.cgrid = [];
+    const size = map.getSize();
+    const mapBox = map.getContainer().getBoundingClientRect();
+    const sheet = document.getElementById('sheet')?.getBoundingClientRect();
+    const visibleH = size.y - (sheet ? Math.max(0, mapBox.bottom - sheet.top) : 0);
+    const bb = coast.bbox;
+    const inData = (p) => !bb || (p.lat > bb.s && p.lat < bb.n && p.lon > bb.w && p.lon < bb.e);
+    const arrow = (cls) => L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="${cls}">${ARROW}<b></b></div>` });
+    const at = (x, y) => {
+      const ll = map.containerPointToLatLng([x, y]);
+      return { lat: ll.lat, lon: ll.lng };
+    };
+    for (let y = GRID_PX / 2; y < visibleH; y += GRID_PX)
+      for (let x = GRID_PX / 2; x < size.x; x += GRID_PX) {
+        const p = at(x, y);
+        if (inData(p) && !coast.isLand(p)) view.arrows.push({ p, m: L.marker([p.lat, p.lon], { interactive: false, keyboard: false, icon: arrow('sim-wa') }).addTo(view.grid) });
+        const q = at(x + GRID_PX / 2, y + GRID_PX / 2);
+        if (run.story.tide && y + GRID_PX / 2 < visibleH && inData(q) && !coast.isLand(q))
+          view.cgrid.push({ p: q, m: L.marker([q.lat, q.lon], { interactive: false, keyboard: false, icon: arrow('sim-ca st-ca') }).addTo(view.grid) });
+      }
+  }
+  let gridTimer = null;
+  const onMapMove = () => {
+    clearTimeout(gridTimer);
+    gridTimer = setTimeout(() => {
+      if (!active || !run) return;
+      buildGrid();
+      draw();
+    }, 120);
+  };
   function build() {
     layer.clearLayers();
     const { story } = run;
     view = { arrows: [], currents: [], cgrid: [], boats: new Map() };
     // Landmælingar's coastline, so the story reads even without the chart.
     L.polyline(coast.lines, { color: '#3d2b1f', weight: 1.5, opacity: 0.8, interactive: false }).addTo(layer);
-    // Wind arrows on a grid over the sea, current arrows halfway between them.
+    // Wind and current arrows: an even grid on the screen, rebuilt on pan/zoom.
+    view.grid = L.layerGroup().addTo(layer);
+    buildGrid();
+    // Each tidal race: a rough-water ring and a live label (sampled at a few points).
     const zones = story.tide?.zones ?? [];
-    const inZone = (q) => zones.some((z) => distanceNm(q, z) < z.rNm * 1.2);
-    const [la0, la1, dLa] = story.grid.lat;
-    const [lo0, lo1, dLo] = story.grid.lon;
-    const arrow = (cls) => L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="${cls}">${ARROW}<b></b></div>` });
-    for (let lat = la0; lat <= la1; lat += dLa)
-      for (let lon = lo0; lon <= lo1; lon += dLo) {
-        const p = { lat, lon };
-        if (!coast.isLand(p)) view.arrows.push({ p, m: L.marker([lat, lon], { interactive: false, keyboard: false, icon: arrow('sim-wa') }).addTo(layer) });
-        const q = { lat: lat + dLa / 2, lon: lon + dLo / 2 };
-        if (story.tide && !coast.isLand(q) && !inZone(q)) view.cgrid.push({ p: q, m: L.marker([q.lat, q.lon], { interactive: false, keyboard: false, icon: arrow('sim-ca st-ca') }).addTo(layer) });
-      }
-    // Each tidal race: denser arrows, a rough-water ring and a label.
     view.zones = zones.map((z) => {
-      const arrows = [];
       const r = z.rNm;
-      for (const [db, dd] of [[0, 0], ...[0, 60, 120, 180, 240, 300].map((b) => [b, r * 0.55])]) {
-        const p = dd ? destination(z, db, dd) : { lat: z.lat, lon: z.lon };
-        if (!coast.isLand(p)) arrows.push({ p, m: L.marker([p.lat, p.lon], { interactive: false, keyboard: false, icon: arrow('sim-ca') }).addTo(layer) });
-      }
+      const arrows = [[0, 0], ...[0, 60, 120, 180, 240, 300].map((b) => [b, r * 0.55])]
+        .map(([db, dd]) => (dd ? destination(z, db, dd) : { lat: z.lat, lon: z.lon }))
+        .filter((p) => !coast.isLand(p))
+        .map((p) => ({ p }));
       const ring = L.circle([z.lat, z.lon], { radius: r * 1852 * 0.8, color: '#e63946', weight: 1, dashArray: '4 4', fillColor: '#e63946', fillOpacity: 0, interactive: false }).addTo(layer);
       const at = z.labelAt ?? [z.lat - r / 60, z.lon];
       const label = L.marker(at, { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="st-label">${esc(z.name)}</div>` }) }).addTo(layer);
@@ -175,11 +205,6 @@ export function initStories({ map, store, race }) {
       let steepest = 0;
       for (const a of zv.arrows) {
         const c = world.currentAt(a.p, f.t);
-        const el = a.m.getElement()?.firstElementChild;
-        if (!el) continue;
-        el.style.cssText = `display:${shown.current ? 'block' : 'none'};opacity:${c.kn < 0.3 ? 0.15 : 1};transform:translate(-50%,-50%) rotate(${c.set}deg)`;
-        el.lastElementChild.textContent = c.kn.toFixed(1);
-        el.lastElementChild.style.transform = `rotate(${-c.set}deg)`;
         roughest = Math.max(roughest, c.kn);
         steepest = Math.max(steepest, world.wavesAgainst(a.p, f.t));
       }
@@ -361,6 +386,7 @@ export function initStories({ map, store, race }) {
         raceWasOn = map.hasLayer(race.layer);
         if (raceWasOn) map.removeLayer(race.layer);
         layer.addTo(map);
+        map.on('moveend', onMapMove);
         toggles.addTo(map);
         resetToggles();
         if (run) fit(run.story.bounds);
@@ -369,6 +395,7 @@ export function initStories({ map, store, race }) {
       } else {
         pause();
         map.removeLayer(layer);
+        map.off('moveend', onMapMove);
         toggles.remove();
         if (raceWasOn) race.layer.addTo(map);
       }
