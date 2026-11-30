@@ -183,6 +183,7 @@
           <label>Start line m <input id="rc-line" type="number" min="20" step="10" value="150"></label>
           <label>Laps <input id="rc-laps" type="number" min="1" step="1" value="2"></label>
         </div>
+        <label class="check" id="rc-topgate-row"><input type="checkbox" id="rc-topgate"> Windward gate (1s/1p) instead of a single windward mark</label>
         <button id="rc-create" class="primary">Lay course</button>
       </details>
 
@@ -202,6 +203,7 @@
         <p id="rc-bias" class="rc-bias"></p>
         <div class="row">
           <button id="rc-relay" title="Move marks so the course is square to the wind entered above">Re-lay to wind</button>
+          <button id="rc-move" title="Tap the chart to move the whole course there (or drag ✥ on the chart)">✥ Move course</button>
           <button id="rc-addmark">＋ Mark</button>
           <label class="check"><input type="checkbox" id="rc-laylines"> Laylines</label>
         </div>

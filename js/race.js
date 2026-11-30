@@ -42,11 +42,19 @@ function lineSquareToWind(boat, twd, lengthM) {
 const mid = (a, b) => ({ lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 });
 
 /**
- * Build a course. `type`: 'wl' (windward–leeward with offset mark and leeward
- * gate), 'triangle' (60° Olympic-style triangle) or 'custom' (start/finish only).
- * Marks are rounded to port. Returns { type, twd, marks: {id: {name, role, lat, lon}}, sequence }.
+ * Gates in a course sequence and their two marks: [starboard mark, port mark].
+ * Boats pass between the marks and round either one — the "s" mark to
+ * starboard, the "p" mark to port.
  */
-export function buildCourse({ type = 'wl', committee, twd, legNm = 1, lineM = 150, laps = 2, gateM = 60 }) {
+export const GATES = { GATE: ['G4S', 'G4P'], TOPGATE: ['T1S', 'T1P'] };
+
+/**
+ * Build a course. `type`: 'wl' (windward–leeward: one windward mark, or a
+ * windward gate with `topGate`, and a leeward gate), 'triangle' (60°
+ * Olympic-style triangle) or 'custom' (start/finish only). Single marks are
+ * rounded to port. Returns { type, twd, topGate, marks: {id: {name, role, lat, lon}}, sequence }.
+ */
+export function buildCourse({ type = 'wl', committee, twd, legNm = 1, lineM = 150, laps = 2, gateM = 60, topGate = false }) {
   const { boat, pin } = lineSquareToWind(committee, twd, lineM);
   const startMid = mid(boat, pin);
   const up = twd;
@@ -59,15 +67,17 @@ export function buildCourse({ type = 'wl', committee, twd, legNm = 1, lineM = 15
 
   if (type === 'wl') {
     const m1 = destination(startMid, up, legNm);
-    marks.M1 = { name: '1', role: 'mark', ...m1 };
-    // offset mark ~0.08 NM to port of the windward mark (looking upwind), slightly below it
-    marks.M1A = { name: '1a', role: 'mark', ...destination(m1, norm360(twd - 100), 0.08) };
+    if (topGate) {
+      // windward gate: 1s is the right-hand mark looking upwind (rounded to starboard), 1p the left
+      marks.T1S = { name: '1s', role: 'gate', ...destination(m1, norm360(up + 90), gateM / 2 / M_PER_NM) };
+      marks.T1P = { name: '1p', role: 'gate', ...destination(m1, norm360(up - 90), gateM / 2 / M_PER_NM) };
+    } else marks.M1 = { name: '1', role: 'mark', ...m1 };
     // leeward gate just above the start line; 4s is the right-hand mark looking downwind
     const gc = destination(startMid, up, 0.1);
     marks.G4S = { name: '4s', role: 'gate', ...destination(gc, norm360(down + 90), gateM / 2 / M_PER_NM) };
     marks.G4P = { name: '4p', role: 'gate', ...destination(gc, norm360(down - 90), gateM / 2 / M_PER_NM) };
     for (let lap = 0; lap < laps; lap++) {
-      seq.push('M1', 'M1A');
+      seq.push(topGate ? 'TOPGATE' : 'M1');
       if (lap < laps - 1) seq.push('GATE');
     }
   } else if (type === 'triangle') {
@@ -88,7 +98,7 @@ export function buildCourse({ type = 'wl', committee, twd, legNm = 1, lineM = 15
   marks.FB = { name: 'Finish boat', role: 'finish', ...f.boat };
   marks.FP = { name: 'Finish pin', role: 'finish', ...f.pin };
   seq.push('FINISH');
-  return { type, twd, marks, sequence: seq.filter(Boolean) };
+  return { type, twd, topGate: type === 'wl' && topGate, marks, sequence: seq.filter(Boolean) };
 }
 
 /** A point representing a sequence entry (lines and gates by their middle). */
@@ -96,11 +106,11 @@ export function pointOf(course, id) {
   const m = course.marks;
   if (id === 'START') return mid(m.SB, m.SP);
   if (id === 'FINISH') return mid(m.FB, m.FP);
-  if (id === 'GATE') return mid(m.G4S, m.G4P);
+  if (GATES[id]) return mid(m[GATES[id][0]], m[GATES[id][1]]);
   return m[id];
 }
 export const labelOf = (course, id) =>
-  id === 'START' ? 'Start' : id === 'FINISH' ? 'Finish' : id === 'GATE' ? 'Gate 4s/4p' : course.marks[id]?.name ?? id;
+  id === 'START' ? 'Start' : id === 'FINISH' ? 'Finish' : id === 'GATE' ? 'Gate 4s/4p' : id === 'TOPGATE' ? 'Gate 1s/1p' : course.marks[id]?.name ?? id;
 
 // ---------------------------------------------------------------------------
 // Legs and timing

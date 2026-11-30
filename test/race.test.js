@@ -38,7 +38,23 @@ test('windward–leeward course: line square, windward mark dead upwind at leg l
   near(bearing(c.marks.SB, c.marks.SP), 140, 0.2);
   // 4s is to the right looking downwind (= to the left looking upwind... i.e. towards 140°)
   near(angleDiff(bearing(pointOf(c, 'GATE'), c.marks.G4S), 50 + 90), 0, 1);
-  assert.deepEqual(c.sequence, ['START', 'M1', 'M1A', 'GATE', 'M1', 'M1A', 'FINISH']);
+  assert.deepEqual(c.sequence, ['START', 'M1', 'GATE', 'M1', 'FINISH']);
+  assert.equal(c.marks.M1A, undefined, 'no offset mark');
+});
+
+test('windward–leeward with a windward gate', () => {
+  const c = buildCourse({ type: 'wl', committee: CB, twd: 230, legNm: 1, lineM: 150, laps: 2, gateM: 60, topGate: true });
+  assert.deepEqual(c.sequence, ['START', 'TOPGATE', 'GATE', 'TOPGATE', 'FINISH']);
+  assert.equal(c.marks.M1, undefined);
+  assert.equal(c.topGate, true);
+  // gate centred 1 NM upwind of the line, 60 m wide, square to the wind; 1s on the right looking upwind
+  near(distanceNm(pointOf(c, 'START'), pointOf(c, 'TOPGATE')), 1, 1e-6);
+  near(bearing(pointOf(c, 'START'), pointOf(c, 'TOPGATE')), 230, 0.2);
+  near(distanceNm(c.marks.T1S, c.marks.T1P) * 1852, 60, 0.5);
+  near(bearing(c.marks.T1P, c.marks.T1S), 320, 0.5);
+  assert.deepEqual(c.marks.T1S.name, '1s');
+  const legs = analyseCourse(c, BOAT_PRESETS.keelboat);
+  assert.deepEqual(legs.map((l) => l.kind), ['beat', 'run', 'beat', 'run']);
 });
 
 test('triangle course: equilateral, wing mark to port looking upwind', () => {

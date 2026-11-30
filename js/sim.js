@@ -10,7 +10,7 @@
 // right. Starboard: heading = wind − A, moves left. A is the tacking angle
 // upwind and the gybing angle downwind, so the same rules work on runs.
 
-import { angleDiff, pointOf } from './race.js';
+import { angleDiff, pointOf, GATES } from './race.js';
 
 const rad = (d) => (d * Math.PI) / 180;
 const deg = (r) => (r * 180) / Math.PI;
@@ -186,7 +186,7 @@ export const SCENARIOS = [
     seed: 18,
     prestartMin: 1.5,
     fleet: ['pin', 'boatEnd', 'midline', 'late', 'early'],
-    wind: { kn: 10, dir: -10, osc: { amp: 7, period: 6, phase: 2 } },
+    wind: { kn: 10, dir: -10, osc: { amp: 7, period: 6, phase: 0.5 } },
   },
   {
     id: 'custom',
@@ -408,7 +408,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     const id = seq[i];
     if (id === 'START') return mid(M.SB, M.SP);
     if (id === 'FINISH') return mid(M.FB, M.FP);
-    if (id === 'GATE') return mid(M.G4S, M.G4P);
+    if (GATES[id]) return mid(M[GATES[id][0]], M[GATES[id][1]]);
     return M[id];
   }
 
@@ -424,7 +424,8 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     const next = i + 1 < seq.length ? seqPoint(i + 1) : m;
     const dIn = brgTo(prev, m);
     const dOut = brgTo(m, next);
-    const side = markId === 'G4S' ? -1 : 1;
+    // the starboard mark of a gate is rounded to starboard, everything else to port
+    const side = Object.values(GATES).some(([sb]) => sb === markId) ? -1 : 1;
     const nrm = (h) => ({ u: Math.cos(rad(h + 90 * side)), v: Math.sin(rad(h + 90 * side)) });
     const nIn = nrm(dIn);
     const nOut = nrm(dOut);
@@ -440,10 +441,11 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     if (id === 'START' || id === 'FINISH') return seqPoint(b.leg);
     if (!b.rounding) {
       let markId = id;
-      if (id === 'GATE') {
+      if (GATES[id]) {
         // Pick the nearer gate mark; commit once close.
-        markId = dist(b, M.G4S) < dist(b, M.G4P) ? 'G4S' : 'G4P';
-        if (Math.min(dist(b, M.G4S), dist(b, M.G4P)) > 0.12) return M[markId];
+        const [sb, pt] = GATES[id];
+        markId = dist(b, M[sb]) < dist(b, M[pt]) ? sb : pt;
+        if (Math.min(dist(b, M[sb]), dist(b, M[pt])) > 0.12) return M[markId];
       }
       b.rounding = roundingPlan(b.leg, markId);
       b.sub = 0;

@@ -14,7 +14,7 @@ import {
   syncToMinute,
   formatCountdown,
 } from './race.js';
-import { destination, formatPosition, toGpx, norm360 } from './geo.js';
+import { destination, formatPosition, toGpx, norm360, bearing, distanceNm } from './geo.js';
 
 const esc = (s) => String(s ?? '').replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' })[c]);
 const r0 = (v) => (Number.isFinite(v) ? String(Math.round(v)).padStart(3, '0') : '—');
@@ -78,6 +78,13 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
     return new Promise((resolve) => pickPoint(resolve)); // 'pick'
   }
 
+  // The windward-gate option only applies to windward–leeward courses.
+  const syncTypeOptions = () => ($('rc-topgate-row').hidden = $('rc-type').value !== 'wl');
+  $('rc-type').addEventListener('change', syncTypeOptions);
+  $('rc-topgate').checked = store.get('raceTopGate', false);
+  $('rc-topgate').addEventListener('change', () => store.set('raceTopGate', $('rc-topgate').checked));
+  syncTypeOptions();
+
   $('rc-create').addEventListener('click', async () => {
     const twd = Number($('rc-twd').value);
     if (!Number.isFinite(twd)) return toast('Enter the wind direction (°T, from)');
@@ -90,6 +97,7 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
       legNm: Number($('rc-leg').value) || 1,
       lineM: Number($('rc-line').value) || 150,
       laps: Math.max(1, Math.round(Number($('rc-laps').value) || 2)),
+      topGate: $('rc-topgate').checked,
     });
     course = {
       ...c,
@@ -177,13 +185,26 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
   });
   $('rc-relay').addEventListener('click', () => {
     if (!course) return;
-    const c = buildCourse({ type: course.type, committee: course.marks.SB, twd: course.twd, legNm: Number($('rc-leg').value) || 1, lineM: Number($('rc-line').value) || 150, laps: Math.max(1, Math.round(Number($('rc-laps').value) || 2)) });
+    const c = buildCourse({
+      type: course.type,
+      committee: course.marks.SB,
+      twd: course.twd,
+      legNm: Number($('rc-leg').value) || 1,
+      lineM: Number($('rc-line').value) || 150,
+      laps: Math.max(1, Math.round(Number($('rc-laps').value) || 2)),
+      topGate: course.type === 'wl' ? $('rc-topgate').checked : false,
+    });
     Object.assign(course, { marks: { ...c.marks, ...customMarks(course) }, sequence: course.type === 'custom' ? course.sequence : c.sequence });
     save();
     render();
     toast('Course re-laid square to the wind');
   });
   const customMarks = (c) => (c.type === 'custom' ? Object.fromEntries(Object.entries(c.marks).filter(([k]) => k.startsWith('C'))) : {});
+  $('rc-move').addEventListener('click', () => {
+    if (!course) return;
+    toast('Tap the chart where the middle of the course should go');
+    pickPoint((p) => moveCourse(p));
+  });
   $('rc-addmark').addEventListener('click', () => {
     if (!course) return toast('Create a course first');
     pickPoint((p) => {
@@ -219,6 +240,7 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
     $('rc-cset').value = course.current?.set ?? '';
     $('rc-ckn').value = course.current?.kn ?? '';
     if (course.startTime) $('rc-start').value = localValue(new Date(course.startTime));
+    if (course.type === 'wl') $('rc-topgate').checked = !!course.topGate;
   }
 
   // ------------------------------------------------------------------ rendering
@@ -302,6 +324,37 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
         .addTo(layer);
       void marker;
     }
+    // handle to drag the whole course
+    if (!simMode)
+      L.marker(ll(courseCentre()), {
+        draggable: true,
+        autoPan: true,
+        zIndexOffset: 500,
+        icon: L.divIcon({ className: '', iconSize: [0, 0], html: '<div class="rc-move" title="Drag to move the whole course">✥</div>' }),
+      })
+        .bindTooltip('Drag to move the whole course', { direction: 'top', offset: [0, -14] })
+        .on('dragend', (e) => {
+          const p = e.target.getLatLng();
+          moveCourse({ lat: p.lat, lon: p.lng });
+        })
+        .addTo(layer);
+  }
+
+  /** Middle of all the course's marks. */
+  function courseCentre() {
+    const ms = Object.values(course.marks);
+    return { lat: ms.reduce((a, m) => a + m.lat, 0) / ms.length, lon: ms.reduce((a, m) => a + m.lon, 0) / ms.length };
+  }
+
+  /** Move every mark by the same distance and direction, so the centre lands on `to`. */
+  function moveCourse(to) {
+    const from = courseCentre();
+    const d = distanceNm(from, to);
+    const brg = bearing(from, to);
+    for (const [id, m] of Object.entries(course.marks)) course.marks[id] = { ...m, ...destination(m, brg, d) };
+    save();
+    render();
+    toast(`Course moved ${d < 1 ? `${Math.round(d * 1852)} m` : `${d.toFixed(1)} NM`}`);
   }
 
   async function renderTide() {

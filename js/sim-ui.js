@@ -12,7 +12,7 @@ const clock = (min) => {
 export const ARROW = '<svg viewBox="-10 -10 20 20" width="100%" height="100%"><path d="M0,-9 L6,0 L2,0 L2,9 L-2,9 L-2,0 L-6,0 Z"/></svg>';
 export const HULL = '<svg viewBox="-10 -14 20 28" width="18" height="26"><path d="M0,-13 C6,-5 6,6 4,12 L-4,12 C-6,6 -6,-5 0,-13 Z" fill="var(--c)" stroke="#fff" stroke-width="2"/></svg>';
 export const windColour = (kn) => (kn < 4 ? '#b8c7d6' : kn < 7 ? '#8ecae6' : kn < 10 ? '#52b788' : kn < 13 ? '#ffd166' : kn < 17 ? '#f8961e' : '#e63946');
-const NEXT_LABEL = { GATE: 'gate', FINISH: 'finish', START: 'start line' };
+const NEXT_LABEL = { GATE: 'leeward gate', TOPGATE: 'windward gate', FINISH: 'finish', START: 'start line' };
 
 export function initSim({ map, store, toast, race, stories }) {
   const $ = (id) => document.getElementById(id);

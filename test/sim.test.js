@@ -95,6 +95,25 @@ test('boats sail right round the marks, leaving them to port', () => {
   assert.equal(b.roundings.length, geom.sequence.length - 1);
 });
 
+test('windward gate: boats round either mark, 1s to starboard and 1p to port', () => {
+  const gcourse = buildCourse({ type: 'wl', committee: { lat: 64.15, lon: -22 }, twd: 230, legNm: 0.6, lineM: 120, laps: 2, topGate: true });
+  const g = courseGeometry(gcourse);
+  for (const strategy of ['left', 'right']) {
+    const sim = createSim({ scenario: scenario('shifty'), geom: g, boat: BOAT_PRESETS.dinghy, fleet: [strategy] });
+    const b = sim.boats[0];
+    let rounded = null;
+    while (b.leg <= 1) {
+      sim.step(1);
+      if (b.rounding) rounded = b.rounding[0].mark;
+    }
+    assert.ok(rounded === 'T1S' || rounded === 'T1P', `${strategy}: rounded ${rounded}`);
+    // a boat coming from the right takes the right-hand (1s) mark, from the left the 1p
+    assert.equal(rounded, strategy === 'right' ? 'T1S' : 'T1P');
+    sim.runToEnd();
+    assert.ok(b.finishedAt > 0);
+  }
+});
+
 test('wind shadow: less wind close behind (downwind of) another boat, none ahead', () => {
   const sc = { ...scenario('shifty'), wind: { kn: 10 } };
   const sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS.dinghy, fleet: ['left', 'right'] });
