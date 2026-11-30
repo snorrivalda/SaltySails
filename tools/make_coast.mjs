@@ -1,8 +1,10 @@
-// Extract a simplified coastline of SW Iceland (Faxaflói – Reykjanes – south
-// coast – Vestmannaeyjar) from Landmælingar's coastline tiles (lmi_strandlina),
-// as served by sjolag.is, into data/sw-coast.json for the Stories mode.
+// Extract simplified coastlines from Landmælingar's coastline tiles
+// (lmi_strandlina), as served by sjolag.is, for the Stories mode:
+//   sw           SW Iceland (Faxaflói – Reykjanes – south coast – Vestmannaeyjar)
+//   breidafjordur  Breiðafjörður with its islands, in detail
+//   reykjavik    Reykjavík, Engey, Viðey and Skerjafjörður, in fine detail
 //
-//   NODE_USE_ENV_PROXY=1 node tools/make_coast.mjs
+//   NODE_USE_ENV_PROXY=1 node tools/make_coast.mjs [region ...]
 //
 // Output: { bbox, land: [[[lat, lon], ...], ...] }  — land polygons (outer rings),
 // clipped to tiles, simplified to ~100 m. Tile-edge segments are flagged in
@@ -11,11 +13,15 @@ import { writeFileSync } from 'node:fs';
 import { PMTiles, VectorTile, Pbf } from '../vendor/pmtiles-vt.js';
 
 const SRC = 'https://sjolag.is/static/tiles/base/map-v1.pmtiles';
-const BBOX = { s: 63.25, n: 64.3, w: -23.3, e: -19.6 };
-const Z = 10;
-const TOL = 0.0009; // degrees (~60–100 m)
-
+const REGIONS = {
+  sw: { bbox: { s: 63.25, n: 64.3, w: -23.3, e: -19.6 }, z: 10, tol: 0.0009, minArea: 40, out: 'sw-coast.json' },
+  breidafjordur: { bbox: { s: 64.95, n: 65.62, w: -23.95, e: -22.0 }, z: 12, tol: 0.0004, minArea: 600, out: 'coast-breidafjordur.json' },
+  reykjavik: { bbox: { s: 64.07, n: 64.22, w: -22.12, e: -21.78 }, z: 13, tol: 0.00012, minArea: 400, out: 'coast-reykjavik.json' },
+};
 const pm = new PMTiles(SRC);
+for (const name of process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(REGIONS)) await extract(name, REGIONS[name]);
+
+async function extract(name, { bbox: BBOX, z: Z, tol: TOL, minArea, out: OUT }) {
 const lon2x = (lon) => ((lon + 180) / 360) * 2 ** Z;
 const lat2y = (lat) => ((1 - Math.log(Math.tan((lat * Math.PI) / 180) + 1 / Math.cos((lat * Math.PI) / 180)) / Math.PI) / 2) * 2 ** Z;
 const x2lon = (x) => (x / 2 ** Z) * 360 - 180;
@@ -72,7 +78,7 @@ for (let tx = x0; tx <= x1; tx++)
           const q = ring[(k + 1) % ring.length];
           area += p.x * q.y - q.x * p.y;
         }
-        if (Math.abs(area) < 40) continue; // skip tiny islets/rocks
+        if (Math.abs(area) < minArea) continue; // skip tiny islets/rocks
         const onEdge = (p) => p.x <= 0 || p.y <= 0 || p.x >= ext || p.y >= ext;
         const pts = ring.map((p) => [
           +y2lat(ty + p.y / ext).toFixed(5),
@@ -93,5 +99,6 @@ const out = {
   bbox: BBOX,
   rings: land.map((r) => ({ hole: r.hole, pts: r.pts.map(([la, lo]) => [la, lo]), edge: r.pts.map((p) => p[2]) })),
 };
-writeFileSync(new URL('../data/sw-coast.json', import.meta.url), JSON.stringify(out));
-console.log(`rings: ${out.rings.length}, points: ${out.rings.reduce((a, r) => a + r.pts.length, 0)}, holes: ${out.rings.filter((r) => r.hole).length}`);
+writeFileSync(new URL(`../data/${OUT}`, import.meta.url), JSON.stringify(out));
+console.log(`${name}: rings: ${out.rings.length}, points: ${out.rings.reduce((a, r) => a + r.pts.length, 0)}, holes: ${out.rings.filter((r) => r.hole).length}`);
+}

@@ -845,3 +845,5 @@ body:not(.sar) [data-sar] { display: none !important; }
 .st-toggles a.st-toggle.on { background: var(--primary); color: #fff; }
 :root[data-night='1'] .st-toggles, :root[data-night='1'] .st-toggles a.st-toggle { background: #000; color: var(--text); }
 :root[data-night='1'] .st-toggles a.st-toggle.on { background: var(--primary); }
+.st-place { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font: italic 600 12px/1 system-ui, sans-serif; color: #3d2b1f; text-shadow: 0 0 3px #fff, 0 0 2px #fff; pointer-events: none; }
+:root[data-night='1'] .st-place { color: var(--text); text-shadow: 0 0 3px #000; }

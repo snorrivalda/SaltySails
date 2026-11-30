@@ -1,15 +1,11 @@
 /* global L */
 // Stories mode of the Sim tab: replays passage races (story.js) on the real chart
 // with the wind field, the tidal race, both boats, a timeline and chapter captions.
-import { makeCoast, STORIES, runStory, storyClock, thermalFactor, ROST_ZONE } from './story.js';
-import { distanceNm, norm360 } from './geo.js';
+import { makeCoast, STORIES, runStory, storyClock, thermalFactor, REGIONS } from './story.js';
+import { distanceNm, norm360, destination } from './geo.js';
 import { ARROW, HULL, windColour } from './sim-ui.js';
 
 const esc = (s) => String(s ?? '').replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' })[c]);
-const BOUNDS = [
-  [63.33, -23.25],
-  [64.25, -19.95],
-];
 const STATE_TEXT = {
   sailing: 'sailing',
   overfalls: 'in the overfalls',
@@ -18,12 +14,13 @@ const STATE_TEXT = {
   'going backwards': 'going backwards!',
   finished: 'finished',
 };
-const hm = (h) => `${Math.floor(h)} h ${String(Math.round((h % 1) * 60)).padStart(2, '0')} min`;
+const hm = (h) => (h < 1 ? `${Math.round(h * 60)} min` : `${Math.floor(h)} h ${String(Math.round((h % 1) * 60)).padStart(2, '0')} min`);
 
 export function initStories({ map, store, race }) {
   const $ = (id) => document.getElementById(id);
   const layer = L.layerGroup();
   let coast = null;
+  const coasts = new Map(); // region -> coast
   let run = null; // runStory() result for the current story
   let view = null;
   let idx = 0; // current frame
@@ -41,12 +38,14 @@ export function initStories({ map, store, race }) {
   $('st-pause').checked = store.get('storyPause', true);
 
   async function load() {
-    if (!coast) {
-      $('st-chapter').textContent = 'Loading the coastline…';
-      const res = await fetch('data/sw-coast.json');
-      coast = makeCoast(await res.json());
-    }
     const story = STORIES.find((s) => s.id === $('st-story').value) ?? STORIES[0];
+    if (!coasts.has(story.region)) {
+      $('st-chapter').textContent = 'Loading the coastline…';
+      const res = await fetch(REGIONS[story.region]);
+      coasts.set(story.region, makeCoast(await res.json()));
+    }
+    coast = coasts.get(story.region);
+    if (active) fit(story.bounds);
     if (!cache.has(story.id)) cache.set(story.id, runStory(story, coast));
     run = cache.get(story.id);
     $('st-intro').textContent = story.intro;
@@ -57,6 +56,14 @@ export function initStories({ map, store, race }) {
     draw();
   }
 
+  /** Fit the story area into the part of the map the panel doesn't cover. */
+  function fit(bounds) {
+    const mapBox = map.getContainer().getBoundingClientRect();
+    const sheet = document.getElementById('sheet')?.getBoundingClientRect();
+    const hidden = sheet ? Math.max(0, mapBox.bottom - sheet.top) : 0;
+    map.fitBounds(bounds, { paddingTopLeft: [10, 10], paddingBottomRight: [10, hidden + 10] });
+  }
+
   // ------------------------------------------------------------------ map objects
   function build() {
     layer.clearLayers();
@@ -64,38 +71,47 @@ export function initStories({ map, store, race }) {
     view = { arrows: [], currents: [], cgrid: [], boats: new Map() };
     // Landmælingar's coastline, so the story reads even without the chart.
     L.polyline(coast.lines, { color: '#3d2b1f', weight: 1.5, opacity: 0.8, interactive: false }).addTo(layer);
-    // Wind arrows on a grid over the sea.
-    for (let lat = 63.38; lat <= 64.22; lat += 0.07)
-      for (let lon = -23.15; lon <= -20.0; lon += 0.17) {
+    // Wind arrows on a grid over the sea, current arrows halfway between them.
+    const zones = story.tide?.zones ?? [];
+    const inZone = (q) => zones.some((z) => distanceNm(q, z) < z.rNm * 1.2);
+    const [la0, la1, dLa] = story.grid.lat;
+    const [lo0, lo1, dLo] = story.grid.lon;
+    const arrow = (cls) => L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="${cls}">${ARROW}<b></b></div>` });
+    for (let lat = la0; lat <= la1; lat += dLa)
+      for (let lon = lo0; lon <= lo1; lon += dLo) {
         const p = { lat, lon };
-        if (coast.isLand(p)) continue;
-        const m = L.marker([lat, lon], { interactive: false, keyboard: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="sim-wa">${ARROW}<b></b></div>` }) }).addTo(layer);
-        view.arrows.push({ p, m });
-        // Current arrows halfway between the wind arrows.
-        const q = { lat: lat + 0.035, lon: lon + 0.085 };
-        if (story.rost && !coast.isLand(q) && distanceNm(q, ROST_ZONE) > ROST_ZONE.rNm * 1.2) {
-          const c = L.marker([q.lat, q.lon], { interactive: false, keyboard: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="sim-ca st-ca">${ARROW}<b></b></div>` }) }).addTo(layer);
-          view.cgrid.push({ p: q, m: c });
-        }
+        if (!coast.isLand(p)) view.arrows.push({ p, m: L.marker([lat, lon], { interactive: false, keyboard: false, icon: arrow('sim-wa') }).addTo(layer) });
+        const q = { lat: lat + dLa / 2, lon: lon + dLo / 2 };
+        if (story.tide && !coast.isLand(q) && !inZone(q)) view.cgrid.push({ p: q, m: L.marker([q.lat, q.lon], { interactive: false, keyboard: false, icon: arrow('sim-ca st-ca') }).addTo(layer) });
       }
-    // Tidal stream arrows in and around Reykjanesröst.
-    if (story.rost) {
-      for (let dlat = -0.06; dlat <= 0.061; dlat += 0.06)
-        for (let dlon = -0.14; dlon <= 0.141; dlon += 0.14) {
-          const p = { lat: ROST_ZONE.lat + dlat, lon: ROST_ZONE.lon + dlon };
-          if (coast.isLand(p) || distanceNm(p, ROST_ZONE) > ROST_ZONE.rNm * 1.4) continue;
-          const m = L.marker([p.lat, p.lon], { interactive: false, keyboard: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="sim-ca">${ARROW}<b></b></div>` }) }).addTo(layer);
-          view.currents.push({ p, m });
-        }
-      view.rough = L.circle([ROST_ZONE.lat, ROST_ZONE.lon], { radius: ROST_ZONE.rNm * 1852 * 0.8, color: '#e63946', weight: 1, dashArray: '4 4', fillColor: '#e63946', fillOpacity: 0, interactive: false }).addTo(layer);
-      view.roughLabel = L.marker([ROST_ZONE.lat - 0.2, ROST_ZONE.lon - 0.1], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: '<div class="st-label">Reykjanesröst</div>' }) }).addTo(layer);
+    // Each tidal race: denser arrows, a rough-water ring and a label.
+    view.zones = zones.map((z) => {
+      const arrows = [];
+      const r = z.rNm;
+      for (const [db, dd] of [[0, 0], ...[0, 60, 120, 180, 240, 300].map((b) => [b, r * 0.55])]) {
+        const p = dd ? destination(z, db, dd) : { lat: z.lat, lon: z.lon };
+        if (!coast.isLand(p)) arrows.push({ p, m: L.marker([p.lat, p.lon], { interactive: false, keyboard: false, icon: arrow('sim-ca') }).addTo(layer) });
+      }
+      const ring = L.circle([z.lat, z.lon], { radius: r * 1852 * 0.8, color: '#e63946', weight: 1, dashArray: '4 4', fillColor: '#e63946', fillOpacity: 0, interactive: false }).addTo(layer);
+      const at = z.labelAt ?? [z.lat - r / 60, z.lon];
+      const label = L.marker(at, { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="st-label">${esc(z.name)}</div>` }) }).addTo(layer);
+      return { z, arrows, ring, label };
+    });
+    // Place names.
+    for (const l of story.labels ?? [])
+      L.marker([l.lat, l.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="st-place">${esc(l.text)}</div>` }) }).addTo(layer);
+    // Sea breeze: a label (coast type) or the moving front line (front type).
+    const th = story.thermal;
+    if (th?.type === 'coast') view.thermalLabel = L.marker(th.labelAt, { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: '<div class="st-label st-thermal"></div>' }) });
+    if (th?.type === 'front') {
+      view.front = L.polyline([], { color: '#f8961e', weight: 3, dashArray: '8 6', interactive: false }).addTo(layer);
+      view.frontLabel = L.marker([0, 0], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="st-label st-thermal">${esc(th.label ?? 'Sea breeze')}</div>` }) });
     }
-    if (story.thermal) view.thermalLabel = L.marker([63.69, -21.0], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: '<div class="st-label st-thermal"></div>' }) });
     // Planned routes, tracks and boats.
     for (const b of story.boats) {
-      L.polyline(b.route.map((p) => [p.lat, p.lon]), { color: b.color, weight: 1.5, opacity: 0.5, dashArray: '3 6', interactive: false }).addTo(layer);
+      L.polyline(run.routes[b.id].map((p) => [p.lat, p.lon]), { color: b.color, weight: 1.5, opacity: 0.5, dashArray: '3 6', interactive: false }).addTo(layer);
       const trail = L.polyline([], { color: b.color, weight: 3, opacity: 0.9, interactive: false }).addTo(layer);
-      const m = L.marker([b.route[0].lat, b.route[0].lon], {
+      const m = L.marker([run.routes[b.id][0].lat, run.routes[b.id][0].lon], {
         keyboard: false,
         zIndexOffset: 900,
         icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="sim-boat" style="--c:${b.color}">${HULL}</div><span class="sim-bl st-bl" style="background:${b.color}">${esc(b.id === 'you' ? 'You' : 'Winner')}</span>` }),
@@ -150,26 +166,47 @@ export function initStories({ map, store, race }) {
       const c = world.currentAt(a.p, f.t);
       const size = 12 + Math.min(14, c.kn * 7);
       el.style.cssText = `display:block;width:${size}px;height:${size}px;opacity:${c.kn < 0.1 ? 0.12 : 0.95};transform:translate(-50%,-50%) rotate(${c.set}deg)`;
-      el.lastElementChild.textContent = c.kn >= 0.3 ? c.kn.toFixed(1) : '';
+      el.lastElementChild.textContent = c.kn >= 0.6 ? c.kn.toFixed(1) : '';
       el.lastElementChild.style.transform = `rotate(${-c.set}deg)`;
     }
-    // tidal stream in the röst, and rough water
-    let roughest = 0;
-    let steepest = 0;
-    for (const a of view.currents) {
-      const c = world.currentAt(a.p, f.t);
-      const el = a.m.getElement()?.firstElementChild;
-      if (!el) continue;
-      el.style.cssText = `display:${shown.current ? 'block' : 'none'};opacity:${c.kn < 0.3 ? 0.15 : 1};transform:translate(-50%,-50%) rotate(${c.set}deg)`;
-      el.lastElementChild.textContent = c.kn.toFixed(1);
-      el.lastElementChild.style.transform = `rotate(${-c.set}deg)`;
-      roughest = Math.max(roughest, c.kn);
-      steepest = Math.max(steepest, world.wavesAgainst(a.p, f.t));
+    // tidal races: arrows, rough water and a live label
+    for (const zv of view.zones) {
+      let roughest = 0;
+      let steepest = 0;
+      for (const a of zv.arrows) {
+        const c = world.currentAt(a.p, f.t);
+        const el = a.m.getElement()?.firstElementChild;
+        if (!el) continue;
+        el.style.cssText = `display:${shown.current ? 'block' : 'none'};opacity:${c.kn < 0.3 ? 0.15 : 1};transform:translate(-50%,-50%) rotate(${c.set}deg)`;
+        el.lastElementChild.textContent = c.kn.toFixed(1);
+        el.lastElementChild.style.transform = `rotate(${-c.set}deg)`;
+        roughest = Math.max(roughest, c.kn);
+        steepest = Math.max(steepest, world.wavesAgainst(a.p, f.t));
+      }
+      zv.ring.setStyle({ fillOpacity: Math.min(0.45, steepest * 0.45 + Math.max(0, roughest - 2) * 0.05) });
+      const el = zv.label.getElement()?.firstElementChild;
+      const c0 = world.currentAt(zv.z, f.t);
+      if (el)
+        el.textContent = `${zv.z.name}: ${roughest < 0.3 ? 'slack water' : `stream ${roughest.toFixed(1)} kn to ${compass(c0.set)}`}${steepest > 0.2 ? ' · steep, breaking seas (wind against tide)' : zv.z.overfalls && roughest > 2 ? ' · overfalls' : ''}`;
     }
-    if (view.rough) {
-      view.rough.setStyle({ fillOpacity: Math.min(0.45, steepest * 0.45 + Math.max(0, roughest - 2) * 0.05) });
-      view.roughLabel.getElement() &&
-        (view.roughLabel.getElement().firstElementChild.textContent = `Reykjanesröst: ${roughest < 0.5 ? 'slack water' : `stream ${roughest.toFixed(1)} kn ${streamWord(world, f.t)}`}${steepest > 0.2 ? ' · steep, breaking seas (wind against tide)' : roughest > 2 ? ' · overfalls' : ''}`);
+    // the sea-breeze front moving in
+    if (view.front) {
+      const th = story.thermal;
+      const hour = story.startHour + f.t;
+      const along = th.speedNmH * (hour - th.startHour);
+      if (hour >= th.startHour && hour < (th.endHour ?? 99)) {
+        const toward = norm360(th.dir + 180);
+        const c = destination(th.origin, toward, along);
+        const a = destination(c, toward + 90, 3);
+        const b = destination(c, toward - 90, 3);
+        view.front.setLatLngs([[a.lat, a.lon], [b.lat, b.lon]]);
+        if (!map.hasLayer(view.frontLabel)) view.frontLabel.addTo(layer);
+        const mid = destination(c, toward + 180, 0.15);
+        view.frontLabel.setLatLng([mid.lat, mid.lon]);
+      } else {
+        view.front.setLatLngs([]);
+        if (map.hasLayer(view.frontLabel)) layer.removeLayer(view.frontLabel);
+      }
     }
     if (view.thermalLabel) {
       const th = thermalFactor(story.startHour + f.t);
@@ -182,12 +219,13 @@ export function initStories({ map, store, race }) {
     panel(f);
   }
 
-  const streamWord = (world, t) => (world.currentAt(ROST_ZONE, t).signed >= 0 ? 'setting north' : 'setting south');
+  const compass = (d) => ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(norm360(d) / 45) % 8];
 
   function remainingNm(b, fb) {
     if (fb.state === 'finished') return 0;
-    let d = distanceNm(fb, b.route[fb.wp]);
-    for (let i = fb.wp; i + 1 < b.route.length; i++) d += distanceNm(b.route[i], b.route[i + 1]);
+    const route = run.routes[b.id];
+    let d = distanceNm(fb, route[fb.wp]);
+    for (let i = fb.wp; i + 1 < route.length; i++) d += distanceNm(route[i], route[i + 1]);
     return d;
   }
 
@@ -211,7 +249,7 @@ export function initStories({ map, store, race }) {
           ${
             fb.state === 'finished'
               ? `Finished ${esc(storyClock(story, fin))} — ${hm(fin)}`
-              : `<span class="${bad ? 'sim-header' : ''}">${esc(STATE_TEXT[fb.state] ?? fb.state)}</span> · <b>${fb.sog.toFixed(1)} kn</b> towards the next mark · ${remainingNm(b, fb).toFixed(0)} NM to go<br>
+              : `<span class="${bad ? 'sim-header' : ''}">${esc(STATE_TEXT[fb.state] ?? fb.state)}</span> · <b>${fb.sog.toFixed(1)} kn</b> towards the next mark · ${((r) => r.toFixed(r < 10 ? 2 : 0))(remainingNm(b, fb))} NM to go<br>
                  Wind ${Math.round(norm360(fb.wind.dir))}° ${fb.wind.kn.toFixed(1)} kn${fb.current.kn > 0.2 ? ` · stream ${fb.current.kn.toFixed(1)} kn to ${Math.round(fb.current.set)}°` : ''}`
           }</div>`;
       })
@@ -219,6 +257,7 @@ export function initStories({ map, store, race }) {
     const ids = story.boats.map((b) => b.id);
     if (ids.every((id) => run.finish[id] != null) && f.t >= Math.max(...ids.map((id) => run.finish[id]))) {
       const gap = run.finish.you - run.finish.winner;
+      if (!(gap > 0)) return;
       $('st-boats').innerHTML += `<p class="sim-debrief">The winner finished <b>${hm(gap)}</b> ahead.</p>`;
     }
   }
@@ -324,7 +363,7 @@ export function initStories({ map, store, race }) {
         layer.addTo(map);
         toggles.addTo(map);
         resetToggles();
-        map.fitBounds(BOUNDS);
+        if (run) fit(run.story.bounds);
         if (!run) load().catch((e) => ($('st-chapter').textContent = `Could not load the story: ${e.message}`));
         else draw();
       } else {
