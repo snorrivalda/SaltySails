@@ -200,11 +200,26 @@ export function initSim({ map, store, toast, race, stories }) {
   /** "25% · ~1¼ min to get back on course and up to speed" */
   function effLabel(pct) {
     const sec = recoverSec(pct / 100);
-    const when = pct > 50 ? 'quicker than the other boats' : pct === 50 ? 'same as the other boats' : sec < 90 ? `~${Math.round(sec / 5) * 5} s extra to get back on course and up to speed` : `~${(sec / 60).toFixed(1).replace(/\.0$/, '')} min extra to get back on course and up to speed`;
+    const when = pct > 50 ? 'quick, clean tacks' : pct === 50 ? 'normal' : sec < 90 ? `~${Math.round(sec / 5) * 5} s extra to get back on course and up to speed` : `~${(sec / 60).toFixed(1).replace(/\.0$/, '')} min extra to get back on course and up to speed`;
     return `${pct}% · ${when}`;
   }
   function yourBoat() {
     return { tackEff: you.tackEff / 100, gybeEff: you.gybeEff / 100, hoistSec: Number($('sim-hoist').value), autoLayline: !!you.autoLayline };
+  }
+  // The computer boats' tack and gybe efficiency (all of them).
+  const others = { tackEff: 50, gybeEff: 50, ...store.get('simOthers', {}) };
+  const othersSettings = () => ({ tackEff: others.tackEff / 100, gybeEff: others.gybeEff / 100 });
+  for (const [id, key] of [['sim-oeff', 'tackEff'], ['sim-ogeff', 'gybeEff']]) {
+    $(id).value = others[key];
+    $(`${id}-val`).textContent = effLabel(others[key]);
+    $(id).addEventListener('input', () => {
+      others[key] = Number($(id).value);
+      $(`${id}-val`).textContent = effLabel(others[key]);
+    });
+    $(id).addEventListener('change', () => {
+      store.set('simOthers', others);
+      reset();
+    });
   }
   $('sim-autolay').checked = !!you.autoLayline;
   $('sim-autolay').addEventListener('change', () => {
@@ -354,7 +369,7 @@ export function initSim({ map, store, toast, race, stories }) {
         toast(`Mark ${close.map((m) => m.name).join(', ')} is very close to land — boats may cut over the shore rounding it. Move the course out a little (drag ✥).`);
       }
     }
-    sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked, current: addedCurrent(), you: yourBoat(), isLand, inshore: inshoreFor(geom, coast) });
+    sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked, current: addedCurrent(), you: yourBoat(), others: othersSettings(), isLand, inshore: inshoreFor(geom, coast) });
     buildView();
     flow.reset();
     draw(true);

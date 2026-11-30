@@ -416,3 +416,16 @@ test('tack efficiency: at 0% it takes about 5 minutes to get back on course and 
   assert.ok(after(0, 60).twa > BOAT_PRESETS.optimist.tackTwa + 5, 'and sailing too low');
   assert.ok(!after(0, 320).recovering && after(0, 320).speed > 0.97 * full, 'back on course and up to speed after about 5 minutes');
 });
+
+test('computer boats: adjustable tack and gybe efficiency (50% = as before)', () => {
+  const small = courseGeometry(buildCourse({ type: 'training', committee: { lat: 64.15, lon: -22 }, twd: 230, legNm: 0.2, lineM: 30, laps: 2 }));
+  const race = (others) => {
+    const sim = createSim({ scenario: scenario('shifty'), geom: small, boat: BOAT_PRESETS.optimist, fleet: RACE_FLEET, others });
+    sim.runToEnd();
+    return Object.fromEntries(sim.boats.map((b) => [b.id, b.finishedAt]));
+  };
+  assert.deepEqual(race({ tackEff: 0.5, gybeEff: 0.5 }), race(null), '50% is exactly the default');
+  const avg = (t) => Object.values(t).reduce((a, x) => a + x, 0) / 6;
+  assert.ok(avg(race({ tackEff: 0, gybeEff: 0 })) > avg(race(null)) + 3, 'clumsy tacks make the fleet much slower');
+  assert.ok(avg(race({ tackEff: 1, gybeEff: 1 })) < avg(race(null)), 'clean tacks make it faster');
+});

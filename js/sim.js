@@ -377,7 +377,7 @@ export const CURRENT_PRESETS = {
   right: { set: 270, label: 'Across, from the right' },
 };
 
-export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true, current = null, you = null, isLand: landFn = null, inshore = 0 }) {
+export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true, current = null, you = null, others = null, isLand: landFn = null, inshore = 0 }) {
   // An added current replaces the lesson's own: { preset: 'foul'|'fair'|'left'|'right', kn, sideKn }.
   const sc0 =
     current && CURRENT_PRESETS[current.preset]
@@ -647,7 +647,9 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       hoistSec: boat.hoistSec ?? 4,
       hoistUntil: -10,
       wasUp: false,
+      // your boat's settings, and the computer boats' tack/gybe efficiency (default 50%)
       ...(strategy === 'user' && you ? youSettings(you) : {}),
+      ...(strategy !== 'user' && others ? youSettings({ tackEff: others.tackEff ?? 0.5, gybeEff: others.gybeEff ?? 0.5 }) : {}),
     });
   });
 
