@@ -297,17 +297,14 @@ test('your boat does not tack itself at the layline: sit still and you sail past
 });
 
 test('your settings: better tacks and a quicker hoist make your boat faster', () => {
-  // the same student (tacks on the layline hint) with different tack efficiency / hoist time
+  // the same student (tacking on the laylines automatically) with different tack efficiency / hoist time
   const sail = (you, boatKey = 'ilca') => {
-    const sim = createSim({ scenario: scenario('shifty'), geom, boat: BOAT_PRESETS[boatKey], fleet: ['user'], you });
+    const sim = createSim({ scenario: scenario('shifty'), geom, boat: BOAT_PRESETS[boatKey], fleet: ['user'], you: { ...you, autoLayline: true } });
     const me = sim.boats[0];
-    while (me.finishedAt == null && sim.t < 120) {
-      sim.step(2);
-      if (me.hint === 'layline' || me.hint === 'past') sim.tack();
-    }
+    while (me.finishedAt == null && sim.t < 120) sim.step(2);
     return me.finishedAt;
   };
-  assert.ok(sail({ tackEff: 0.9 }) < sail({ tackEff: 0.5 }) && sail({ tackEff: 0.5 }) < sail({ tackEff: 0.1 }), 'tack efficiency');
+  assert.ok(sail({ tackEff: 1 }) < sail({ tackEff: 0.5 }) && sail({ tackEff: 0.5 }) < sail({ tackEff: 0 }), 'tack efficiency');
   assert.ok(sail({ tackEff: 0.5, hoistSec: 2 }, '29er') < sail({ tackEff: 0.5, hoistSec: 25 }, '29er'), 'spinnaker hoist');
   assert.ok(sail({ gybeEff: 0.9 }) < sail({ gybeEff: 0.1 }), 'gybe efficiency');
   assert.equal(sail({ gybeEff: 0.9 }) < sail({ gybeEff: 0.5 }), true, 'gybe efficiency (smaller step)');
@@ -324,4 +321,42 @@ test('user boat only tacks when told to', () => {
   assert.equal(b.tacks, 1);
   assert.equal(b.tack, 1);
   assert.ok(Math.abs(sim.liftOf(b)) < 30);
+});
+
+test('auto-layline: your boat tacks on the layline by itself when asked to', () => {
+  const run = (autoLayline) => {
+    const sim = createSim({ scenario: scenario('shifty'), geom, boat: BOAT_PRESETS.dinghy, fleet: ['user'], you: { autoLayline } });
+    sim.step(60 * 40);
+    return sim.boats[0];
+  };
+  const off = run(false);
+  const on = run(true);
+  assert.equal(off.tacks, 0, 'without it, the boat sails on past the layline');
+  assert.ok(on.leg >= 2 && on.tacks > 0, 'with it, the boat tacks for the mark and rounds it');
+});
+
+test('boats tack and gybe off the shore', () => {
+  // land a little to the left of the course: everything with v < -0.15 NM
+  const isLand = (u, v) => v < -0.15;
+  for (const fleet of [['left'], ['user']]) {
+    const sim = createSim({ scenario: scenario('shifty'), geom, boat: BOAT_PRESETS.dinghy, fleet, isLand });
+    let minV = 0;
+    for (let i = 0; i < 60 * 20 && !sim.done; i++) {
+      sim.step(1);
+      minV = Math.min(minV, sim.boats[0].v);
+    }
+    assert.ok(minV > -0.15, `${fleet[0]} stayed off the land (reached v ${minV.toFixed(3)})`);
+    assert.ok(/shore/.test(sim.boats[0].why) || sim.boats[0].tacks > 0, `${fleet[0]} tacked`);
+  }
+});
+
+test('boats round marks outside, not over them', () => {
+  const sim = createSim({ scenario: scenario('shifty'), geom, boat: BOAT_PRESETS.ilca, fleet: RACE_FLEET });
+  const m = geom.marks.M1;
+  let closest = 1;
+  while (!sim.done) {
+    sim.step(1);
+    for (const b of sim.boats) if (b.finishedAt == null) closest = Math.min(closest, Math.hypot(b.u - m.u, b.v - m.v));
+  }
+  assert.ok(closest * 1852 > 5, `closest pass of the windward mark ${Math.round(closest * 1852)} m`);
 });

@@ -4,6 +4,16 @@
 import { createSim, courseGeometry, SCENARIOS, STRATEGIES, RACE_FLEET } from './sim.js';
 import { BOAT_PRESETS } from './race.js';
 import { createFlowLayer } from './flow-layer.js';
+import { makeCoast, REGIONS } from './story.js';
+
+// Coastlines we have (the Stories' regions), most detailed first: boats in the
+// simulator tack and gybe off the shore when the course is in these waters.
+const COAST_ORDER = ['reykjavik', 'breidafjordur', 'sw'];
+const COAST_BBOX = {
+  reykjavik: { s: 64.07, n: 64.22, w: -22.12, e: -21.78 },
+  breidafjordur: { s: 64.95, n: 65.62, w: -23.95, e: -22 },
+  sw: { s: 63.25, n: 64.3, w: -23.3, e: -19.6 },
+};
 
 const esc = (s) => String(s ?? '').replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&#39;' })[c]);
 const clock = (min) => {
@@ -156,8 +166,14 @@ export function initSim({ map, store, toast, race, stories }) {
     $('sim-geff-val').textContent = `${you.gybeEff}%`;
   }
   function yourBoat() {
-    return { tackEff: you.tackEff / 100, gybeEff: you.gybeEff / 100, hoistSec: Number($('sim-hoist').value) };
+    return { tackEff: you.tackEff / 100, gybeEff: you.gybeEff / 100, hoistSec: Number($('sim-hoist').value), autoLayline: !!you.autoLayline };
   }
+  $('sim-autolay').checked = !!you.autoLayline;
+  $('sim-autolay').addEventListener('change', () => {
+    you.autoLayline = $('sim-autolay').checked;
+    store.set('simYou', you);
+    reset();
+  });
   $('sim-eff').addEventListener('input', () => {
     you.tackEff = Number($('sim-eff').value);
     $('sim-eff-val').textContent = `${you.tackEff}%`;
@@ -249,6 +265,30 @@ export function initSim({ map, store, toast, race, stories }) {
   }
   const userDone = () => !sim.boats.some((b) => b.strategy === 'user' && b.finishedAt == null);
 
+  // Coastline for the course's waters (loaded once; the lesson restarts when it arrives).
+  const coasts = new Map();
+  let warnedShore = null;
+  function coastFor(g) {
+    const p = g.frame.toLatLon({ u: (g.uMin + g.uMax) / 2, v: 0 });
+    const region = COAST_ORDER.find((r) => {
+      const b = COAST_BBOX[r];
+      return p.lat > b.s && p.lat < b.n && p.lon > b.w && p.lon < b.e;
+    });
+    if (!region) return null;
+    const c = coasts.get(region);
+    if (c === undefined) {
+      coasts.set(region, null); // loading
+      fetch(REGIONS[region])
+        .then((r) => r.json())
+        .then((j) => {
+          coasts.set(region, makeCoast(j));
+          if (!playing) reset();
+        })
+        .catch(() => coasts.delete(region));
+    }
+    return c ?? null;
+  }
+
   function reset() {
     pause();
     const sc = describe();
@@ -265,7 +305,18 @@ export function initSim({ map, store, toast, race, stories }) {
     }
     geom = courseGeometry(course);
     simKey = courseKey(course);
-    sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked, current: addedCurrent(), you: yourBoat() });
+    const coast = coastFor(geom);
+    const g = geom;
+    const isLand = coast ? (u, v) => coast.isLand(g.frame.toLatLon({ u, v })) : null;
+    // a mark laid right by the shore can't be rounded properly: say so (once per course)
+    if (coast && warnedShore !== simKey) {
+      const close = Object.values(course.marks).filter((m) => coast.isLand(m) || coast.nearest(m).d < 0.022);
+      if (close.length) {
+        warnedShore = simKey;
+        toast(`Mark ${close.map((m) => m.name).join(', ')} is very close to land — boats may cut over the shore rounding it. Move the course out a little (drag ✥).`);
+      }
+    }
+    sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked, current: addedCurrent(), you: yourBoat(), isLand });
     buildView();
     flow.reset();
     draw(true);

@@ -172,7 +172,7 @@ export const SCENARIOS = [
     watch: 'Look at the wind arrow colours and sizes. Which side has the darker, stronger wind?',
     lesson: 'Pressure beats shifts: more wind means more speed and better pointing. Get to the stronger wind first, even if it means sailing an extra tack.',
     seed: 13,
-    wind: { kn: 10, side: { kn: -3.5, deg: 0 }, osc: { amp: 4, period: 7 } },
+    wind: { kn: 8, side: { kn: -4, deg: 0 }, osc: { amp: 4, period: 7 } },
   },
   {
     id: 'seabreeze',
@@ -242,6 +242,13 @@ export const SCENARIOS = [
 
 const ROUND_R = 0.012; // ~22 m: how wide of the mark the boats round it
 const ARRIVE_NM = 0.007; // ~13 m: close enough to a rounding point
+const MARK_CLEAR = 0.005; // ~9 m: the closest a boat may pass the mark itself
+const LAY_OVER = 2; // ° a computer boat overstands the layline by, so a small header doesn't make it tack again
+const LAY_MIN = 0.5;
+const LAND_LOOK_S = 40; // boats look this far ahead (s of sailing) for land
+const LAND_LOOK_NM = 0.016; // …and at least ~30 m
+const MARK_ZONE = 0.03; // ~55 m: inside this boats just round the mark
+const SHORE_MIN = 0.4; // min between tacks off the shore (otherwise boats ping-pong in a bay) // min between layline tacks (no dithering on the layline)
 const SHADOW_LEN = 7; // wind shadow reaches this many boat lengths downwind
 const TACK_SEC = 8; // manoeuvre time; speed drops during it
 const ACCEL_MIN = 0.16; // ~10 s lost getting up to speed from a standstill
@@ -267,7 +274,7 @@ export const CURRENT_PRESETS = {
   right: { set: 270, label: 'Across, from the right' },
 };
 
-export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true, current = null, you = null }) {
+export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true, current = null, you = null, isLand = null }) {
   // An added current replaces the lesson's own: { preset: 'foul'|'fair'|'left'|'right', kn, sideKn }.
   const sc0 =
     current && CURRENT_PRESETS[current.preset]
@@ -473,10 +480,11 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
   });
 
   /** Your boat's settings: tack efficiency 0–1 (0.5 = like the computer boats), hoist time in s. */
-  function youSettings({ tackEff = 0.5, gybeEff = 0.5, hoistSec } = {}) {
+  function youSettings({ tackEff = 0.5, gybeEff = 0.5, hoistSec, autoLayline = false } = {}) {
     const t = clamp(tackEff, 0, 1);
     const g = clamp(gybeEff, 0, 1);
     return {
+      autoLayline: !!autoLayline,
       tackKeep: 0.25 + 0.4 * t,
       tackDurK: 1.5 - t,
       gybeKeep: 0.25 + 0.4 * g,
@@ -514,11 +522,24 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     const nrm = (h) => ({ u: Math.cos(rad(h + 90 * side)), v: Math.sin(rad(h + 90 * side)) });
     const nIn = nrm(dIn);
     const nOut = nrm(dOut);
-    const at = (n) => ({ u: m.u + ROUND_R * n.u, v: m.v + ROUND_R * n.v, mark: markId });
+    // a point on land (a mark laid close to the shore) is pulled in towards the mark
+    const at = (n, r = ROUND_R) => {
+      while (isLand && r > ROUND_R / 4 && isLand(m.u + r * n.u, m.v + r * n.v)) r *= 0.6;
+      return { u: m.u + r * n.u, v: m.v + r * n.v, mark: markId };
+    };
     const bis = { u: nIn.u + nOut.u, v: nIn.v + nOut.v };
     const L = Math.hypot(bis.u, bis.v);
     const outside = L > 0.5 ? { u: bis.u / L, v: bis.v / L } : { u: Math.cos(rad(dIn)), v: Math.sin(rad(dIn)) };
-    return Math.abs(angleDiff(dOut, dIn)) > 80 ? [at(nIn), at(outside), at(nOut)] : [at(outside)];
+    // over the top of a windward mark keep close (no beating up to a point above it)
+    const top = at(outside, outside.u > 0.5 ? ROUND_R / 2 : ROUND_R);
+    const pts = Math.abs(angleDiff(dOut, dIn)) > 80 ? [at(nIn), top, at(nOut)] : [top];
+    // the direction a boat moves as it passes each point (towards the next one)
+    const out = { u: Math.cos(rad(dOut)), v: Math.sin(rad(dOut)) };
+    pts.forEach((q, k) => {
+      const nx = pts[k + 1];
+      q.way = nx ? { u: nx.u - q.u, v: nx.v - q.v } : out;
+    });
+    return pts;
   }
 
   function target(b) {
@@ -536,6 +557,33 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       b.sub = 0;
     }
     return b.rounding[b.sub];
+  }
+
+  /**
+   * Has the boat gone past rounding point p on the right side of the mark? It
+   * must cross the line from the mark out through p (beyond MARK_CLEAR of the
+   * mark, so it can't cut the mark or touch it) moving the way round the mark.
+   */
+  function passedOutside(p0, p1, p) {
+    const m = M[p.mark];
+    const r = Math.hypot(p.u - m.u, p.v - m.v);
+    const n = { u: (p.u - m.u) / r, v: (p.v - m.v) / r };
+    const clr = Math.min(MARK_CLEAR, r * 0.8); // (points pulled in off the land are closer)
+    const a = { u: m.u + clr * n.u, v: m.v + clr * n.v };
+    const c = { u: m.u + 4 * ROUND_R * n.u, v: m.v + 4 * ROUND_R * n.v };
+    if (!crosses(p0, p1, a, c)) return false;
+    // the way round: towards the next point (or out along the next leg)
+    const way = p.way;
+    return (p1.u - p0.u) * way.u + (p1.v - p0.v) * way.v > 0;
+  }
+
+  /** Distance from point m to the segment a–c. */
+  function segDist(m, a, c) {
+    const du = c.u - a.u;
+    const dv = c.v - a.v;
+    const L2 = du * du + dv * dv;
+    const k = L2 ? clamp(((m.u - a.u) * du + (m.v - a.v) * dv) / L2, 0, 1) : 0;
+    return Math.hypot(a.u + k * du - m.u, a.v + k * dv - m.v);
   }
 
   /** Did the path p0→p1 cross the segment a–c? */
@@ -613,6 +661,26 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     b.maneuverUntil = sim.t + (((gybe ? boat.gybeSec : boat.tackSec) ?? TACK_SEC) * (gybe ? b.gybeDurK : b.tackDurK)) / 60;
     b.tacks += 1;
   }
+
+  /**
+   * Land within the next ~40 s of sailing on heading h (or 30 m, whichever is
+   * more)? Uses the coastline when the course is in waters we have one for.
+   */
+  const lookNm = (b) => Math.max(LAND_LOOK_NM, (Math.max(b.speed, 2) * LAND_LOOK_S) / 3600);
+  /** How far (NM) the boat can sail on heading h before land, up to 3 × its look-ahead. */
+  const seaRoom = (b, h) => {
+    if (!isLand) return Infinity;
+    const far = 3 * lookNm(b);
+    for (let f = 0.1; f <= 1.001; f += 0.1) if (isLand(b.u + far * f * Math.cos(rad(h)), b.v + far * f * Math.sin(rad(h)))) return far * f;
+    return Infinity;
+  };
+  const landAhead = (b, h) => seaRoom(b, h) <= lookNm(b);
+  /** Close to the mark being rounded: round it, whatever the shore (the mark is in the water). */
+  const atMark = (b) => {
+    const id = b.rounding?.[b.sub]?.mark ?? seq[b.leg];
+    const m = M[id];
+    return (!!m && dist(b, m) < MARK_ZONE) || (!!isLand && isLand(b.u, b.v)); // (or already over the shore line: sail on out)
+  };
 
   /**
    * Which tack the boat's strategy wants, given what it can see, and why
@@ -777,7 +845,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       const reachSide = angleDiff(w.dir, direct) > 0 ? -1 : 1; // the tack the wind puts you on, heading for the mark
       // Your boat changes tack only when you say so (mark roundings apart): past the
       // layline it keeps sailing on, as it would on the water.
-      const userHolds = b.strategy === 'user' && !rounding && reachable && reachSide !== b.tack;
+      const userHolds = b.strategy === 'user' && !b.autoLayline && !rounding && reachable && reachSide !== b.tack;
       b.hint = userHolds ? 'past' : '';
       if (reachable && !userHolds) {
         b.mode = 'reach';
@@ -788,18 +856,35 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
         b.mode = up ? 'up' : 'down';
         const A = up ? boat.tackTwa : boat.gybeTwa;
         const sgn = up ? 1 : -1;
-        const fetches = (tk) => tk * angleDiff(brg, cogOf(w.dir + tk * A, spdEst, cur).cog) * sgn >= 0;
+        const fetchBy = (tk) => tk * angleDiff(brg, cogOf(w.dir + tk * A, spdEst, cur).cog) * sgn;
+        const fetches = (tk) => fetchBy(tk) >= 0;
         const ready = t >= b.maneuverUntil;
-        if (b.strategy === 'user' && !rounding) {
+        // land ahead: tack (or gybe) if the other way has more room
+        const room = seaRoom(b, w.dir + b.tack * A);
+        const shore = !atMark(b) && room <= lookNm(b) && seaRoom(b, w.dir - b.tack * A) > room && t - b.lastTackAt > SHORE_MIN;
+        if (shore && ready) doTack(b, up ? 'tacked off the shore' : 'gybed off the shore');
+        else if (b.strategy === 'user' && !rounding) {
           if (b.pendingTack && ready) doTack(b, 'you');
+          else if (b.autoLayline && ready && !fetches(b.tack) && fetches(-b.tack)) doTack(b, 'layline');
         } else if (!fetches(b.tack)) {
-          const layline = fetches(-b.tack);
+          // on the layline: tack once it can lay the mark with a little to spare, and
+          // don't tack straight back for a small header (that's how boats dither)
+          const layline = fetchBy(-b.tack) >= (rounding ? 0 : LAY_OVER) && (rounding || b.why !== 'layline' || t - b.lastTackAt > LAY_MIN);
           let want;
           let why = '';
           if (layline || rounding) [want, why] = [-b.tack, rounding ? 'rounding' : 'layline'];
           else if (Math.abs(b.v) > 1.7 * W && Math.sign(b.v) === b.tack) [want, why] = [-b.tack, 'edge of the course'];
           else if (up && b.shadowLoss > 0.12 && t - b.lastTackAt > CLEAR_AIR_MIN) [want, why] = [-b.tack, 'clear air'];
           else [want, why] = decide(b, { up, A, brg, w, cur, spd: spdEst, tgt });
+          // don't tack (for tactics) straight back towards the shore
+          if (want !== b.tack && !rounding && landAhead(b, w.dir + want * A) && seaRoom(b, w.dir + b.tack * A) > seaRoom(b, w.dir + want * A)) want = b.tack;
+          // rounding: don't tack onto a course that runs into the mark; sail on a bit first
+          if (rounding && want !== b.tack) {
+            const m = M[b.rounding[b.sub].mark];
+            const h = rad(w.dir - b.tack * A);
+            const ahead = { u: b.u + 0.03 * Math.cos(h), v: b.v + 0.03 * Math.sin(h) };
+            if (segDist(m, b, ahead) < MARK_CLEAR && dist(b, m) < 0.03) want = b.tack;
+          }
           const clearAir = why === 'clear air';
           if (want !== b.tack && ready && (layline || rounding || t - b.lastTackAt > (clearAir ? CLEAR_AIR_MIN : MIN_TACK_MIN))) doTack(b, why);
         }
@@ -810,6 +895,23 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
           if (up && Math.abs(angleDiff(heading, w.dir)) < A) heading = w.dir + b.tack * A;
         } else heading = w.dir + b.tack * A;
       }
+    }
+
+    // Land close ahead even so (a bay, an island upwind on both tacks, a mark course over
+    // a point): steer along the shore — the nearest heading on this tack with sea room.
+    if (isLand && b.leg > 0 && !atMark(b) && landAhead(b, heading)) {
+      const side = Math.sign(angleDiff(heading, w.dir)) || b.tack;
+      let found = null;
+      for (let d = 10; d <= 170 && found == null; d += 10)
+        for (const h of [heading + d, heading - d]) {
+          const a = angleDiff(h, w.dir);
+          if (Math.sign(a) !== side || Math.abs(a) < boat.tackTwa) continue;
+          if (!landAhead(b, h)) {
+            found = h;
+            break;
+          }
+        }
+      if (found != null) heading = found;
     }
 
     b.heading = heading;
@@ -858,7 +960,12 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     } else if (b.rounding) {
       const p = b.rounding[b.sub];
       const nextP = b.rounding[b.sub + 1];
-      if (dist(b, p) < ARRIVE_NM || (nextP && dist(b, p) < 2 * ARRIVE_NM && dist(b, nextP) < dist(p, nextP))) {
+      const m = M[p.mark];
+      // near enough to the point, as long as the way on to the next one keeps clear of the mark
+      const onward = nextP ?? { u: m.u + 4 * ROUND_R * p.way.u, v: m.v + 4 * ROUND_R * p.way.v };
+      const clear = segDist(m, b, onward) > Math.min(MARK_CLEAR, dist(p, m) * 0.8);
+      const near = dist(b, p) < ARRIVE_NM || (nextP && dist(b, p) < 2 * ARRIVE_NM && dist(b, nextP) < dist(p, nextP));
+      if ((near && clear) || passedOutside(prev, b, p)) {
         b.sub += 1;
         if (b.sub >= b.rounding.length) nextLeg(b, tNew);
       }
