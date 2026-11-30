@@ -847,3 +847,5 @@ body:not(.sar) [data-sar] { display: none !important; }
 :root[data-night='1'] .st-toggles a.st-toggle.on { background: var(--primary); }
 .st-place { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font: italic 600 12px/1 system-ui, sans-serif; color: #3d2b1f; text-shadow: 0 0 3px #fff, 0 0 2px #fff; pointer-events: none; }
 :root[data-night='1'] .st-place { color: var(--text); text-shadow: 0 0 3px #000; }
+.st-kn { position: absolute; transform: translate(-50%, -50%); font: 700 11px/1 system-ui, sans-serif; color: #fff; text-shadow: 0 0 3px #0a2a6a, 0 0 2px #0a2a6a, 0 0 1px #000; pointer-events: none; }
+.st-flow { pointer-events: none; }

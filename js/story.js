@@ -75,11 +75,13 @@ export function makeCoast(json) {
         segIndex.get(k).push(sg);
       }
   // The sea breeze is driven by the mainland; leave out islands (Vestmannaeyjar, Eldey).
-  const VEY = xy(63.43, -20.27);
-  const ELDEY = xy(63.74, -22.96);
-  const mainlandSegs = segs.filter(
-    (s) => Math.hypot(s.a.x - VEY.x, s.a.y - VEY.y) > 12 && Math.hypot(s.a.x - ELDEY.x, s.a.y - ELDEY.y) > 2,
-  );
+  // (Islands only: the Landeyjar coast, 6 NM from Heimaey, is mainland.)
+  const ISLANDS = [
+    [xy(63.43, -20.27), 4.5], // Heimaey and its skerries
+    [xy(63.303, -20.605), 2.5], // Surtsey
+    [xy(63.74, -22.96), 2], // Eldey
+  ];
+  const mainlandSegs = segs.filter((s) => ISLANDS.every(([c, r]) => Math.hypot(s.a.x - c.x, s.a.y - c.y) > r));
   /** Is the point on land? */
   function isLand(p) {
     for (const ri of ringIndex.get(`${Math.floor(p.lat / GL)},${Math.floor(p.lon / GO)}`) ?? []) {
@@ -197,8 +199,8 @@ export const STORIES = [
       { t: 0, dir: 35, kn: 12 },
       { t: 5, dir: 50, kn: 8 },
       { t: 8, dir: 80, kn: 3.5 },
-      { t: 12, dir: 95, kn: 2.5 },
-      { t: 60, dir: 95, kn: 2.5 },
+      { t: 12, dir: 95, kn: 2.2 },
+      { t: 60, dir: 95, kn: 2.2 },
     ],
     thermal: { type: 'coast', kn: 14, reachNm: 5, veer: 30, nightKn: 4, labelAt: [63.69, -21.0] },
     tide: { maxKn: 1.5, slackT: 3, coastKn: 0.8, zones: SW_RACES },
