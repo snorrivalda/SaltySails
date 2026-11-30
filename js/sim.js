@@ -1199,6 +1199,14 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
           (a.finishedAt ?? Infinity) - (b.finishedAt ?? Infinity) || b.leg - a.leg || (b.sub || 0) - (a.sub || 0) || a.dist - b.dist,
       );
 
+  /** Distance still to sail (NM) along the course, mark to mark (0 once finished). */
+  sim.toGo = (b) => {
+    if (b.finishedAt != null) return 0;
+    let d = b.leg === 0 ? Math.max(0, belowLine(b)) : b.dist;
+    for (let i = b.leg; i + 1 < seq.length; i++) d += dist(seqPoint(i), seqPoint(i + 1));
+    return d;
+  };
+
   /** Is boat b lifted (+) or headed (−) compared with the recent average wind, in degrees? */
   sim.liftOf = (b) => -b.tack * angleDiff(b.wind.dir, b.avgDir);
 

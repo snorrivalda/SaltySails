@@ -520,6 +520,7 @@ export function initSim({ map, store, toast, race, stories }) {
   };
 
   function board() {
+    mapStats();
     $('sim-clock').textContent = clock(sim.t);
     const rank = sim.ranking();
     const startLesson = !!sim.scenario.prestartMin;
@@ -679,6 +680,55 @@ export function initSim({ map, store, toast, race, stories }) {
 
   race.onChange?.(onCourseChanged);
 
+  // ------------------------------------------------------------------ race stats on the map
+  // A compact leaderboard on the chart (works with the panel collapsed): tap the
+  // heading to fold it away.
+  let statsOpen = store.get('simStatsOpen', true);
+  const Stats = L.Control.extend({
+    options: { position: 'topright' },
+    onAdd() {
+      const box = L.DomUtil.create('div', 'sim-stats');
+      box.innerHTML = '<button class="sim-stats-h" aria-expanded="true">Race ▾</button><div class="sim-stats-b"></div>';
+      L.DomEvent.disableClickPropagation(box);
+      L.DomEvent.disableScrollPropagation(box);
+      box.querySelector('.sim-stats-h').addEventListener('click', () => {
+        statsOpen = !statsOpen;
+        store.set('simStatsOpen', statsOpen);
+        mapStats();
+      });
+      return box;
+    },
+  });
+  const stats = new Stats();
+  function mapStats() {
+    const box = stats.getContainer();
+    if (!box || !sim) return;
+    const h = box.querySelector('.sim-stats-h');
+    const body = box.querySelector('.sim-stats-b');
+    h.setAttribute('aria-expanded', String(statsOpen));
+    const rank = sim.ranking();
+    const leader = rank[0];
+    const laps = geom.sequence.filter((id) => id !== 'START' && id !== 'FINISH').length;
+    const legsDone = leader ? Math.min(leader.leg, geom.sequence.length - 1) : 0;
+    h.textContent = `${statsOpen ? '▾' : '▸'} Race ${clock(sim.t)}${laps ? ` · leg ${Math.max(1, legsDone)}/${geom.sequence.length - 1}` : ''}`;
+    body.hidden = !statsOpen;
+    if (!statsOpen) return;
+    const lead = leader ? sim.toGo(leader) : 0;
+    const winner = rank.find((b) => b.finishedAt != null);
+    body.innerHTML = `<table><tbody>${rank
+      .filter((b) => !hiddenBoats.has(b.id))
+      .map((b) => {
+        const pos = rank.indexOf(b) + 1;
+        let gap;
+        if (b.finishedAt != null) gap = b === winner ? `🏁 ${clock(b.finishedAt)}` : `+${clock(b.finishedAt - winner.finishedAt)}`;
+        else if (b === leader) gap = sim.t < 0 ? '' : 'lead';
+        else gap = winner ? `${Math.round(sim.toGo(b) * 1852)} m to go` : `+${Math.round((sim.toGo(b) - lead) * 1852)} m`;
+        const flags = `${b.shadowLoss > 0.08 && b.finishedAt == null ? '💨' : ''}${b.recovering && b.finishedAt == null ? '🐢' : ''}`;
+        return `<tr class="${b.strategy === 'user' ? 'me' : ''}"><td>${pos}</td><td><span class="sim-dot" style="background:${b.color}">${esc(b.short)}</span></td><td class="g">${gap}</td><td>${b.finishedAt != null ? '' : `${(b.sog ?? 0).toFixed(1)}<small>kn</small>`}</td><td>${b.tacks}<small>⟲</small></td><td>${flags}</td></tr>`;
+      })
+      .join('')}</tbody></table>`;
+  }
+
   function setLessons(on) {
     if (on === active) return;
     active = on;
@@ -686,6 +736,7 @@ export function initSim({ map, store, toast, race, stories }) {
       race.setSimMode(true);
       layer.addTo(map);
       flow.add();
+      stats.addTo(map);
       const course = race.getCourse();
       // Start afresh if the course was changed on the Race tab since last time.
       if (!sim || courseKey(course) !== simKey) reset();
@@ -694,6 +745,7 @@ export function initSim({ map, store, toast, race, stories }) {
       pause();
       map.removeLayer(layer);
       flow.remove();
+      stats.remove();
       race.setSimMode(false);
     }
   }

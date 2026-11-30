@@ -869,3 +869,15 @@ label.check[hidden] { display: none; }
 .sim-speedkey span { margin: 0 4px; }
 .sim-speedkey span:first-child { margin-left: 0; margin-right: 6px; }
 .sim-speedkey i { display: inline-block; width: 18px; height: 6px; }
+/* race stats on the map (Sim lessons) */
+.sim-stats { background: rgba(11, 34, 54, 0.88); color: #fff; border-radius: 10px; box-shadow: 0 2px 8px #0008; font: 600 12px/1.2 system-ui, sans-serif; max-width: 210px; overflow: hidden; clear: both; }
+.sim-stats-h { display: block; width: 100%; min-height: 32px; padding: 6px 10px; text-align: left; background: transparent; border: none; border-radius: 0; color: #fff; font: 700 12px/1.2 system-ui, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sim-stats-b[hidden] { display: none; }
+.sim-stats table { border-collapse: collapse; margin: 0 6px 6px; font-variant-numeric: tabular-nums; }
+.sim-stats td { padding: 2px 3px; white-space: nowrap; }
+.sim-stats td:first-child { color: #9fb7c9; text-align: right; }
+.sim-stats td.g { min-width: 58px; }
+.sim-stats small { font-weight: 500; opacity: 0.7; margin-left: 1px; }
+.sim-stats tr.me td { background: rgba(255, 0, 110, 0.3); }
+.sim-stats .sim-dot { width: 16px; height: 16px; font-size: 9px; }
+:root[data-night='1'] .sim-stats { background: rgba(0, 0, 0, 0.9); color: var(--text); }
