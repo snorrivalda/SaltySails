@@ -26,7 +26,9 @@ export const angleDiff = (a, b) => {
  * speed, gybing angle and speed downwind, length. Not class polars — starting
  * points to adjust. Optional: windUp / windDown, how speed scales with the wind
  * strength ([tws, factor] points; 1 at 12 kn), and tackSec / gybeSec, how long a
- * tack or gybe takes. Without them a generic curve is used.
+ * tack or gybe takes, and hoistSec / hoistLoss, how long after the windward
+ * mark the boat is slow (hoisting the spinnaker, or bearing away and easing the
+ * sheets) and how much speed it has meanwhile. Without them generic values are used.
  */
 export const BOAT_PRESETS = {
   optimist: {
@@ -39,6 +41,8 @@ export const BOAT_PRESETS = {
     lengthM: 2.3,
     tackSec: 5,
     gybeSec: 5,
+    hoistSec: 3, // bear away and ease the sheet at the windward mark
+    hoistLoss: 0.8,
     // small and light: quick in light air, overpowered and slower in a breeze
     windUp: [[0, 0], [3, 0.45], [6, 0.78], [9, 0.96], [12, 1], [16, 0.93], [22, 0.8]],
     windDown: [[0, 0], [3, 0.45], [6, 0.78], [9, 0.96], [12, 1], [16, 1], [22, 0.95]],
@@ -53,6 +57,8 @@ export const BOAT_PRESETS = {
     lengthM: 4.2,
     tackSec: 6,
     gybeSec: 6,
+    hoistSec: 3,
+    hoistLoss: 0.8,
     // upwind it tops out once fully hiked; downwind it surfs and planes in a breeze
     windUp: [[0, 0], [3, 0.4], [6, 0.72], [9, 0.92], [12, 1], [16, 1.03], [22, 1.03]],
     windDown: [[0, 0], [3, 0.4], [6, 0.7], [9, 0.88], [12, 1], [16, 1.2], [22, 1.35]],
@@ -67,13 +73,15 @@ export const BOAT_PRESETS = {
     lengthM: 4.4,
     tackSec: 8,
     gybeSec: 9,
+    hoistSec: 8, // spinnaker hoist: slow until the kite is up and drawing
+    hoistLoss: 0.55,
     // planes as soon as there is breeze, and downwind it keeps getting faster
     windUp: [[0, 0], [3, 0.35], [6, 0.68], [9, 0.9], [12, 1], [16, 1.05], [22, 1.05]],
     windDown: [[0, 0], [3, 0.3], [6, 0.52], [9, 0.8], [12, 1], [16, 1.3], [22, 1.45]],
   },
   dinghy: { label: 'Dinghy (generic)', tackTwa: 45, upSpeed: 4.5, reachSpeed: 6, gybeTwa: 150, downSpeed: 5, lengthM: 4.2 },
-  sportboat: { label: 'Sportboat (generic)', tackTwa: 42, upSpeed: 6, reachSpeed: 8, gybeTwa: 145, downSpeed: 8.5, lengthM: 7 },
-  keelboat: { label: 'Keelboat / cruiser-racer (generic)', tackTwa: 40, upSpeed: 6, reachSpeed: 7, gybeTwa: 155, downSpeed: 6.5, lengthM: 10 },
+  sportboat: { label: 'Sportboat (generic)', tackTwa: 42, upSpeed: 6, reachSpeed: 8, gybeTwa: 145, downSpeed: 8.5, lengthM: 7, hoistSec: 8, hoistLoss: 0.6 },
+  keelboat: { label: 'Keelboat / cruiser-racer (generic)', tackTwa: 40, upSpeed: 6, reachSpeed: 7, gybeTwa: 155, downSpeed: 6.5, lengthM: 10, hoistSec: 10, hoistLoss: 0.65 },
 };
 
 // ---------------------------------------------------------------------------

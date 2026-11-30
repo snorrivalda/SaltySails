@@ -200,7 +200,7 @@ export const SCENARIOS = [
     lesson: 'Look upwind for the puffs — the dark patches on the water under the clouds — and sail into them. Then sail the lifted tack: on the right-hand side of a puff (looking upwind) the wind is backed and port tack is lifted; on the left-hand side it is veered and starboard is lifted. If a puff hits you headed, tack. There is luck in puffs — one race the boat that reads them wins, the next a boat that just happened to be in the right place — but over many races reading the puffs wins.',
     seed: 27,
     fleet: ['left', 'right', 'middle', 'shifts', 'pressure', 'puffs'],
-    wind: { kn: 8, puffs: { n: 6, kn: 7, deg: 8, r: 0.3, fan: 0.6 } },
+    wind: { kn: 8, puffs: { n: 6, kn: 7, deg: 8, r: 0.3, fan: 0.6, worth: 6 } },
   },
   {
     id: 'tide',
@@ -245,7 +245,9 @@ const ARRIVE_NM = 0.007; // ~13 m: close enough to a rounding point
 const SHADOW_LEN = 7; // wind shadow reaches this many boat lengths downwind
 const TACK_SEC = 8; // manoeuvre time; speed drops during it
 const ACCEL_MIN = 0.16; // ~10 s lost getting up to speed from a standstill
-const MIN_TACK_MIN = 0.75; // AI won't tack more often than this (except at the layline)
+const MIN_TACK_MIN = 1.5; // AI won't tack more often than this (except at the layline or a mark)
+const SHIFT_DEG_UP = 10; // header worth tacking for (degrees)
+const SHIFT_DEG_DOWN = 15; // shift worth gybing for
 const CLEAR_AIR_MIN = 2; // tack away from bad air at most this often
 const COVER_NM = 0.12; // cover boats this close behind
 const MAX_MIN = 180;
@@ -265,7 +267,7 @@ export const CURRENT_PRESETS = {
   right: { set: 270, label: 'Across, from the right' },
 };
 
-export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true, current = null }) {
+export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true, current = null, you = null }) {
   // An added current replaces the lesson's own: { preset: 'foul'|'fair'|'left'|'right', kn, sideKn }.
   const sc =
     current && CURRENT_PRESETS[current.preset]
@@ -455,8 +457,22 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       mode: 'up',
       dist: 0,
       pendingTack: false,
+      // manoeuvres: speed kept through a tack/gybe, how long it takes (× the boat's time),
+      // and the slow spell after the windward mark (spinnaker hoist / easing the sheets)
+      keep: 0.45,
+      durK: 1,
+      hoistSec: boat.hoistSec ?? 4,
+      hoistUntil: -10,
+      wasUp: false,
+      ...(strategy === 'user' && you ? youSettings(you) : {}),
     });
   });
+
+  /** Your boat's settings: tack efficiency 0–1 (0.5 = like the computer boats), hoist time in s. */
+  function youSettings({ tackEff = 0.5, hoistSec } = {}) {
+    const e = clamp(tackEff, 0, 1);
+    return { keep: 0.25 + 0.4 * e, durK: 1.5 - e, ...(Number.isFinite(hoistSec) ? { hoistSec: Math.max(0, hoistSec) } : {}) };
+  }
 
   // ------------------------------------------------------------ marks & rounding
   const seq = geom.sequence;
@@ -581,7 +597,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     b.tack = -b.tack;
     b.lastTackAt = sim.t;
     // a tack or a gybe takes the boat's own time (a skiff's gybe costs more than an Optimist's tack)
-    b.maneuverUntil = sim.t + ((b.mode === 'down' ? boat.gybeSec : boat.tackSec) ?? TACK_SEC) / 60;
+    b.maneuverUntil = sim.t + (((b.mode === 'down' ? boat.gybeSec : boat.tackSec) ?? TACK_SEC) * (b.durK ?? 1)) / 60;
     b.tacks += 1;
   }
 
@@ -592,7 +608,9 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
   function decide(b, ctx) {
     const { up, A, brg, w, cur, spd, tgt } = ctx;
     const score = (tk) => Math.abs(angleDiff(cogOf(w.dir + tk * A, spd, cur).cog, brg));
-    const shifts = () => (score(-b.tack) + 5 < score(b.tack) ? [-b.tack, up ? 'header' : 'shift'] : [b.tack, '']);
+    // tack for a real header (gybe only for a bigger shift): small wiggles aren't worth a tack
+    const worth = up ? SHIFT_DEG_UP : SHIFT_DEG_DOWN;
+    const shifts = (deg = worth) => (score(-b.tack) + deg < score(b.tack) ? [-b.tack, up ? 'header' : 'shift'] : [b.tack, '']);
     // Start lesson: after the gun the boats race like a tactician would.
     if (b.plan && b.strategy !== 'user') return tactician(b, up, tgt, shifts);
     switch (b.strategy) {
@@ -621,7 +639,8 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
         const margin = sc.wind.puffs?.worth ?? 4; // kn summed over the 6 samples
         if (R - L > margin) return [1, 'towards the puffs on the right'];
         if (L - R > margin) return [-1, 'towards the puffs on the left'];
-        const sh = shifts();
+        // reading the puffs means reacting to their shifts sooner than the others do
+        const sh = shifts(up ? 6 : 10);
         return sh[0] !== b.tack ? [sh[0], 'headed in the puff'] : sh;
       }
       case 'current': {
@@ -741,13 +760,18 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       const direct = brg - angleDiff(cogOf(brg, spdEst, cur).cog, brg);
       const twaDirect = Math.abs(angleDiff(direct, w.dir));
       const rounding = b.rounding && b.sub > 0; // in the middle of rounding a mark
-      if (twaT > boat.tackTwa + 2 && twaT < boat.gybeTwa - 2 && twaDirect >= boat.tackTwa && twaDirect <= boat.gybeTwa + 10) {
+      const reachable = twaT > boat.tackTwa + 2 && twaT < boat.gybeTwa - 2 && twaDirect >= boat.tackTwa && twaDirect <= boat.gybeTwa + 10;
+      const reachSide = angleDiff(w.dir, direct) > 0 ? -1 : 1; // the tack the wind puts you on, heading for the mark
+      // Your boat changes tack only when you say so (mark roundings apart): past the
+      // layline it keeps sailing on, as it would on the water.
+      const userHolds = b.strategy === 'user' && !rounding && reachable && reachSide !== b.tack;
+      b.hint = userHolds ? 'past' : '';
+      if (reachable && !userHolds) {
         b.mode = 'reach';
         heading = direct;
-        const side = angleDiff(w.dir, heading) > 0 ? -1 : 1; // the tack the wind puts you on
-        if (side !== b.tack) b.tack = side;
+        if (reachSide !== b.tack) doTack(b, b.why === 'you' ? 'you' : 'layline'); // a real tack or gybe, not a free one
       } else {
-        const up = Math.min(twaT, twaDirect) <= boat.tackTwa + 2;
+        const up = userHolds ? twaT < 90 : Math.min(twaT, twaDirect) <= boat.tackTwa + 2;
         b.mode = up ? 'up' : 'down';
         const A = up ? boat.tackTwa : boat.gybeTwa;
         const sgn = up ? 1 : -1;
@@ -767,7 +791,8 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
           if (want !== b.tack && ready && (layline || rounding || t - b.lastTackAt > (clearAir ? CLEAR_AIR_MIN : MIN_TACK_MIN))) doTack(b, why);
         }
         b.pendingTack = false;
-        if (fetches(b.tack)) {
+        if (b.strategy === 'user' && !userHolds && !rounding && !fetches(b.tack) && fetches(-b.tack)) b.hint = 'layline';
+        if (fetches(b.tack) && !userHolds) {
           heading = direct;
           if (up && Math.abs(angleDiff(heading, w.dir)) < A) heading = w.dir + b.tack * A;
         } else heading = w.dir + b.tack * A;
@@ -778,7 +803,14 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     b.twa = Math.abs(angleDiff(heading, w.dir));
     const maneuver = t < b.maneuverUntil;
     const luffing = b.leg === 0 && !b.go && !b.ocs;
-    let tgtSpeed = luffing ? 0.3 : boatSpeed(b.twa, w.kn, boat) * (maneuver ? 0.45 : 1);
+    // the slow spell after the windward mark: hoisting the spinnaker / bearing away and easing
+    if (b.mode === 'up') b.wasUp = true;
+    else if (b.mode === 'down' && b.wasUp) {
+      b.wasUp = false;
+      b.hoistUntil = t + b.hoistSec / 60;
+    }
+    const hoisting = t < b.hoistUntil;
+    let tgtSpeed = luffing ? 0.3 : boatSpeed(b.twa, w.kn, boat) * (maneuver ? b.keep : 1) * (hoisting ? (boat.hoistLoss ?? 0.8) : 1);
     // Computer boats burn off spare seconds before the gun by easing the sails.
     if (b.leg === 0 && b.go && t < 0 && b.strategy !== 'user' && !b.ocs) {
       const full = Math.max(0.3, boatSpeed(boat.tackTwa, w.kn, boat));

@@ -139,8 +139,37 @@ export function initSim({ map, store, toast, race, stories }) {
   });
   $('sim-boat').addEventListener('change', () => {
     store.set('simBoat', $('sim-boat').value);
+    syncYourBoat(true);
     reset();
   });
+
+  // Your boat's tack efficiency and spinnaker-hoist / sheet-easing time.
+  const you = store.get('simYou', { tackEff: 50, hoist: {} });
+  function syncYourBoat(boatChanged) {
+    const key = $('sim-boat').value;
+    const preset = BOAT_PRESETS[key] ?? BOAT_PRESETS.dinghy;
+    $('sim-hoist-label').textContent = key === '29er' ? 'Spinnaker hoist' : 'Bear away & ease sheets';
+    if (boatChanged || $('sim-hoist').value === '') $('sim-hoist').value = you.hoist?.[key] ?? preset.hoistSec ?? 4;
+    $('sim-eff').value = you.tackEff;
+    $('sim-eff-val').textContent = `${you.tackEff}%`;
+  }
+  function yourBoat() {
+    return { tackEff: you.tackEff / 100, hoistSec: Number($('sim-hoist').value) };
+  }
+  $('sim-eff').addEventListener('input', () => {
+    you.tackEff = Number($('sim-eff').value);
+    $('sim-eff-val').textContent = `${you.tackEff}%`;
+  });
+  $('sim-eff').addEventListener('change', () => {
+    store.set('simYou', you);
+    reset();
+  });
+  $('sim-hoist').addEventListener('change', () => {
+    you.hoist = { ...you.hoist, [$('sim-boat').value]: Number($('sim-hoist').value) };
+    store.set('simYou', you);
+    reset();
+  });
+  syncYourBoat(true);
   fleetBox.addEventListener('change', (e) => {
     const id = e.target.value;
     fleetOff = fleetOff.filter((x) => x !== id);
@@ -226,7 +255,7 @@ export function initSim({ map, store, toast, race, stories }) {
     }
     geom = courseGeometry(course);
     simKey = courseKey(course);
-    sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked, current: addedCurrent() });
+    sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked, current: addedCurrent(), you: yourBoat() });
     buildView();
     flow.reset();
     draw(true);
@@ -389,7 +418,8 @@ export function initSim({ map, store, toast, race, stories }) {
           ? `Finished in <b>${clock(me.finishedAt)}</b>, place ${rank.indexOf(me) + 1} of ${rank.length}`
           : `${me.tack > 0 ? 'Port' : 'Starboard'} ${me.mode === 'up' ? 'tack' : me.mode === 'down' ? 'gybe' : 'reach'} · <b>${(me.sog ?? 0).toFixed(1)} kn</b><br>
              Wind ${Math.round(me.wind.kn)} kn${me.mode === 'reach' ? '' : `, ${shift}`}<br>Next: ${esc(nextName(me))}, ${Math.round(me.dist * 1852)} m
-             ${me.shadowLoss > 0.08 ? `<br><span class="sim-header">Bad air: ${Math.round(me.shadowLoss * 100)}% less wind — tack for clear air?</span>` : ''}`;
+             ${me.shadowLoss > 0.08 ? `<br><span class="sim-header">Bad air: ${Math.round(me.shadowLoss * 100)}% less wind — tack for clear air?</span>` : ''}
+             ${me.hint === 'layline' ? `<br><span class="sim-lift">On the layline — ${me.mode === 'down' ? 'gybe' : 'tack'} now!</span>` : me.hint === 'past' ? `<br><span class="sim-header">Past the layline — ${me.mode === 'down' ? 'gybe' : 'tack'}!</span>` : ''}`;
     }
 
     const finished = sim.done || (sim.boats.every((b) => b.finishedAt != null || b.strategy === 'user') && userDone());
