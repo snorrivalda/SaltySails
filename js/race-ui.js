@@ -102,7 +102,7 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
     course = {
       ...c,
       id: Math.random().toString(36).slice(2, 9),
-      name: $('rc-name').value.trim() || `${c.type === 'wl' ? 'W/L' : c.type === 'triangle' ? 'Triangle' : 'Course'} ${new Date().toLocaleDateString()}`,
+      name: $('rc-name').value.trim() || `${{ wl: 'W/L', triangle: 'Triangle', training: 'Training' }[c.type] ?? 'Course'} ${new Date().toLocaleDateString()}`,
       tws: Number($('rc-tws').value) || null,
       current: currentFromForm(),
       startTime: new Date($('rc-start').value).getTime() || nextHour().getTime(),
@@ -282,7 +282,7 @@ export function initRace({ map, store, toast, getPos, pickPoint, startRoute, dow
     L.polyline(course.sequence.map((id) => ll(pointOf(course, id))), { color: '#ffb703', weight: 2, dashArray: '6 6', interactive: false }).addTo(layer);
     // start and finish lines
     L.polyline([ll(m.SB), ll(m.SP)], { color: '#2ec27e', weight: 3, interactive: false }).addTo(layer);
-    L.polyline([ll(m.FB), ll(m.FP)], { color: '#4cc9f0', weight: 3, dashArray: '2 4', interactive: false }).addTo(layer);
+    if (m.FB) L.polyline([ll(m.FB), ll(m.FP)], { color: '#4cc9f0', weight: 3, dashArray: '2 4', interactive: false }).addTo(layer);
     // laylines at each mark rounded after a beat (upwind) or a run (downwind)
     if ($('rc-laylines').checked && !simMode) {
       const legs = analyseCourse(course, boat, course.twd, course.current);

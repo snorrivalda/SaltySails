@@ -147,26 +147,36 @@ export function buildCourse({ type = 'wl', committee, twd, legNm = 1, lineM = 15
     for (let lap = 0; lap < laps; lap++) {
       seq.push('M1', lap === 0 ? 'M2' : null, 'M3');
     }
+  } else if (type === 'training') {
+    // simple training course: one windward mark; the start line is also the finish,
+    // and on every lap but the last the pin end is the bottom mark (left to port)
+    marks.M1 = { name: '1', role: 'mark', ...destination(startMid, up, legNm) };
+    for (let lap = 0; lap < laps; lap++) seq.push('M1', lap < laps - 1 ? 'SP' : null);
   }
-  // finish line just below the start line, square to the wind
-  const fb = destination(boat, down, 0.05);
-  const f = lineSquareToWind(fb, twd, lineM * 0.6);
-  marks.FB = { name: 'Finish boat', role: 'finish', ...f.boat };
-  marks.FP = { name: 'Finish pin', role: 'finish', ...f.pin };
+  if (type !== 'training') {
+    // finish line just below the start line, square to the wind
+    const fb = destination(boat, down, 0.05);
+    const f = lineSquareToWind(fb, twd, lineM * 0.6);
+    marks.FB = { name: 'Finish boat', role: 'finish', ...f.boat };
+    marks.FP = { name: 'Finish pin', role: 'finish', ...f.pin };
+  }
   seq.push('FINISH');
   return { type, twd, topGate: type === 'wl' && topGate, marks, sequence: seq.filter(Boolean) };
 }
+
+/** The finish line's two ends [pin, boat]: its own line, or the start line on a training course. */
+export const finishLine = (marks) => (marks.FB ? [marks.FP, marks.FB] : [marks.SP, marks.SB]);
 
 /** A point representing a sequence entry (lines and gates by their middle). */
 export function pointOf(course, id) {
   const m = course.marks;
   if (id === 'START') return mid(m.SB, m.SP);
-  if (id === 'FINISH') return mid(m.FB, m.FP);
+  if (id === 'FINISH') return m.FB ? mid(m.FB, m.FP) : mid(m.SB, m.SP); // a training course finishes on the start line
   if (GATES[id]) return mid(m[GATES[id][0]], m[GATES[id][1]]);
   return m[id];
 }
 export const labelOf = (course, id) =>
-  id === 'START' ? 'Start' : id === 'FINISH' ? 'Finish' : id === 'GATE' ? 'Gate 4s/4p' : id === 'TOPGATE' ? 'Gate 1s/1p' : course.marks[id]?.name ?? id;
+  id === 'START' ? 'Start' : id === 'FINISH' ? 'Finish' : id === 'SP' ? 'Pin (bottom mark)' : id === 'GATE' ? 'Gate 4s/4p' : id === 'TOPGATE' ? 'Gate 1s/1p' : course.marks[id]?.name ?? id;
 
 // ---------------------------------------------------------------------------
 // Legs and timing

@@ -10,7 +10,7 @@
 // right. Starboard: heading = wind − A, moves left. A is the tacking angle
 // upwind and the gybing angle downwind, so the same rules work on runs.
 
-import { angleDiff, pointOf, GATES } from './race.js';
+import { angleDiff, pointOf, GATES, finishLine } from './race.js';
 
 const rad = (d) => (d * Math.PI) / 180;
 const deg = (r) => (r * 180) / Math.PI;
@@ -491,7 +491,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
   function seqPoint(i) {
     const id = seq[i];
     if (id === 'START') return mid(M.SB, M.SP);
-    if (id === 'FINISH') return mid(M.FB, M.FP);
+    if (id === 'FINISH') return mid(...finishLine(M));
     if (GATES[id]) return mid(M[GATES[id][0]], M[GATES[id][1]]);
     return M[id];
   }
@@ -853,7 +853,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
         } else b.ocs = true; // missed the line: go back round and cross it properly
       }
     } else if (seq[b.leg] === 'FINISH') {
-      if (crosses(prev, b, M.FP, M.FB)) nextLeg(b, tNew);
+      if (crosses(prev, b, ...finishLine(M))) nextLeg(b, tNew);
     } else if (b.rounding) {
       const p = b.rounding[b.sub];
       const nextP = b.rounding[b.sub + 1];

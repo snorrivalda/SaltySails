@@ -42,6 +42,17 @@ test('windward–leeward course: line square, windward mark dead upwind at leg l
   assert.equal(c.marks.M1A, undefined, 'no offset mark');
 });
 
+test('training course: one top mark, pin as the bottom mark, finish on the start line', () => {
+  const c = buildCourse({ type: 'training', committee: CB, twd: 230, legNm: 0.5, lineM: 100, laps: 3 });
+  assert.deepEqual(c.sequence, ['START', 'M1', 'SP', 'M1', 'SP', 'M1', 'FINISH']);
+  assert.equal(c.marks.FB, undefined, 'no separate finish line');
+  near(distanceNm(pointOf(c, 'FINISH'), pointOf(c, 'START')), 0, 1e-9);
+  near(bearing(pointOf(c, 'START'), c.marks.M1), 230, 0.2);
+  assert.deepEqual(buildCourse({ type: 'training', committee: CB, twd: 230, laps: 1 }).sequence, ['START', 'M1', 'FINISH']);
+  const legs = analyseCourse(c, BOAT_PRESETS.dinghy);
+  assert.deepEqual(legs.map((l) => l.kind), ['beat', 'run', 'beat', 'run', 'beat', 'run']);
+});
+
 test('windward–leeward with a windward gate', () => {
   const c = buildCourse({ type: 'wl', committee: CB, twd: 230, legNm: 1, lineM: 150, laps: 2, gateM: 60, topGate: true });
   assert.deepEqual(c.sequence, ['START', 'TOPGATE', 'GATE', 'TOPGATE', 'FINISH']);

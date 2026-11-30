@@ -118,6 +118,24 @@ test('windward gate: boats round either mark, 1s to starboard and 1p to port', (
   }
 });
 
+test('training course: boats round the pin from outside the line and finish through the start line', () => {
+  const tc = buildCourse({ type: 'training', committee: { lat: 64.15, lon: -22 }, twd: 230, legNm: 0.5, lineM: 100, laps: 2 });
+  const g = courseGeometry(tc);
+  const sim = createSim({ scenario: scenario('shifty'), geom: g, boat: BOAT_PRESETS.dinghy, fleet: ['left', 'right', 'shifts'] });
+  const pin = g.marks.SP;
+  const outside = new Map();
+  while (!sim.done && sim.boats.some((b) => b.finishedAt == null)) {
+    sim.step(1);
+    for (const b of sim.boats)
+      if (g.sequence[b.leg] === 'SP' && Math.hypot(b.u - pin.u, b.v - pin.v) < 0.03) outside.set(b.id, Math.min(outside.get(b.id) ?? 9, b.v - pin.v));
+  }
+  for (const b of sim.boats) {
+    assert.ok(b.finishedAt > 0, `${b.id} finished`);
+    assert.equal(b.roundings.length, g.sequence.length - 1);
+    assert.ok(outside.get(b.id) < -0.005, `${b.id} went round the pin on the outside (left of it looking upwind)`);
+  }
+});
+
 test('wind shadow: less wind close behind (downwind of) another boat, none ahead', () => {
   const sc = { ...scenario('shifty'), wind: { kn: 10 } };
   const sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS.dinghy, fleet: ['left', 'right'] });
