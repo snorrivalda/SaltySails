@@ -881,3 +881,16 @@ label.check[hidden] { display: none; }
 .sim-stats tr.me td { background: rgba(255, 0, 110, 0.3); }
 .sim-stats .sim-dot { width: 16px; height: 16px; font-size: 9px; }
 :root[data-night='1'] .sim-stats { background: rgba(0, 0, 0, 0.9); color: var(--text); }
+
+/* ---------------------------------------------------------------- SaltySails Play */
+.play-title { flex: 1; display: flex; align-items: baseline; gap: 6px; padding: 6px 4px; font-size: 18px; white-space: nowrap; overflow: hidden; }
+.play-title .small { font-size: 12px; }
+a.play-link { display: grid; place-items: center; text-decoration: none; color: inherit; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; }
+.play-promo { background: var(--panel-2); border-radius: 8px; padding: 8px 10px; }
+.play-promo a { color: var(--accent); }
+.net-code { display: flex; align-items: center; gap: 10px; font-size: 18px; }
+.net-code b { font-size: 26px; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; }
+.net-code button { min-height: 36px; padding: 4px 10px; }
+.net-players li, .net-rooms li { gap: 10px; }
+#net-root .row input { flex: 1 1 60px; min-width: 0; }
+#net-root .row button { min-height: 44px; }
