@@ -5,7 +5,7 @@ import { buildCourse, BOAT_PRESETS } from '../js/race.js';
 import { destination } from '../js/geo.js';
 import { makeCoast } from '../js/story.js';
 import { createSim, courseGeometry, SCENARIOS, RACE_FLEET } from '../js/sim.js';
-import { AREAS, LOCAL_SITUATIONS, areaAt, channelWind, tideFor, tideSummary } from '../js/local-waters.js';
+import { AREAS, LOCAL_SITUATIONS, areaAt, channelWind, tideFor, tideSummary, stationTide } from '../js/local-waters.js';
 import { buildStations, tideState } from '../js/tides.js';
 
 const STATIONS = buildStations(JSON.parse(readFileSync(new URL('../data/tides-2026.json', import.meta.url))));
@@ -185,4 +185,31 @@ test('tide for each area: its own station; Akureyri has small tides and a weak s
   assert.equal(sim.currentAt(0, 0, 0).kn, 0);
   sim.runToEnd();
   assert.ok(sim.boats.every((b) => b.finishedAt > 0));
+});
+
+test('"Tide against you" lesson with the tide table: ebb down the course, flood up it, turning when the table says', () => {
+  const course = buildCourse({ type: 'wl', committee: { lat: 64.15, lon: -22 }, twd: 230, legNm: 0.6, lineM: 120, laps: 2 });
+  const geom = courseGeometry(course);
+  const lesson = SCENARIOS.find((s) => s.id === 'tide');
+  const make = (start) => createSim({ scenario: lesson, geom, boat: BOAT_PRESETS.dinghy, fleet: RACE_FLEET, tide: stationTide(REYKJAVIK, start) });
+  const [hw] = highWater([2026, 5, 10]);
+  const lw = REYKJAVIK.events.find(([t, , k]) => k === 'L' && t > hw)[0];
+  // two hours after high water: the ebb runs down the course (against you upwind), more on the right
+  const ebb = make(hw + 120);
+  const right = ebb.currentAt(0.3, 0.3, 0);
+  const left = ebb.currentAt(0.3, -0.3, 0);
+  assert.equal(right.set, 180);
+  assert.ok(right.kn > 0.6 && left.kn < 0.5 * right.kn, `right ${right.kn.toFixed(2)}, left ${left.kn.toFixed(2)} kn`);
+  // starting 20 minutes before low water: the ebb dies, then the flood runs up the course
+  const turn = make(lw - 20);
+  assert.equal(turn.currentAt(0.3, 0.3, 0).set, 180);
+  assert.ok(turn.currentAt(0.3, 0.3, 20).kn < 0.03, 'slack at low water, 20 min into the race');
+  const after = turn.currentAt(0.3, 0.3, 60);
+  assert.ok(after.set === 0 && after.kn > 0.2, `flood up the course an hour in: ${after.kn.toFixed(2)} kn`);
+  turn.runToEnd();
+  assert.ok(turn.boats.every((b) => b.finishedAt > 0));
+  // without a tide table it is the old lesson: foul, turning after 35 minutes
+  const old = createSim({ scenario: lesson, geom, boat: BOAT_PRESETS.dinghy, fleet: ['left'] });
+  assert.deepEqual([old.currentAt(0.3, 0, 0).set, old.currentAt(0.3, 0, 0).kn], [180, 0.8]);
+  assert.ok(old.currentAt(0.3, 0, 50).kn < 0);
 });

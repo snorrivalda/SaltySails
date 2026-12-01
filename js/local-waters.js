@@ -430,12 +430,11 @@ function springRateOf(station) {
 export const tideStationOf = (areaId, stations) => stations?.find((s) => s.id === AREAS[areaId]?.tide?.station) ?? null;
 
 /**
- * For createSim's `tide`: the tide at race time t (minutes after `start`, which is
- * minutes since the epoch, UTC): { rate m/h (+ rising), springRate }; null
- * outside the table.
+ * For createSim's `tide`: the tide at a station at race time t (minutes after
+ * `start`, minutes since the epoch, UTC): { rate m/h (+ rising), springRate };
+ * null outside the table.
  */
-export function tideFor(areaId, stations, start) {
-  const st = tideStationOf(areaId, stations);
+export function stationTide(st, start) {
   if (!st || !Number.isFinite(start)) return null;
   const springRate = springRateOf(st);
   return (t) => {
@@ -443,23 +442,26 @@ export function tideFor(areaId, stations, start) {
     return s ? { rate: s.rate, springRate } : null;
   };
 }
+/** The same for a local-waters area (its own station). */
+export const tideFor = (areaId, stations, start) => stationTide(tideStationOf(areaId, stations), start);
 
 /**
  * The tide for the panel: the station, the state at `start` and the turns
- * around it, and the stream's set and strength in the area.
+ * around it, and the stream (`springKn` at mean springs) setting to `flood` or `ebb`.
  */
-export function tideSummary(areaId, stations, start) {
-  const st = tideStationOf(areaId, stations);
+export function stationSummary(st, start, { springKn, flood, ebb }) {
   const s = st && Number.isFinite(start) ? tideState(st.events, start) : null;
   if (!s) return null;
-  const a = AREAS[areaId].tide;
-  const kn = (a.springKn * Math.abs(s.rate)) / springRateOf(st);
+  const kn = (springKn * Math.abs(s.rate)) / springRateOf(st);
   return {
     station: st.name,
     height: s.height,
     rising: s.rising,
     prev: s.prev, // [time, height, 'H'|'L']
     next: s.next,
-    stream: { kn, set: s.rising ? a.flood : a.ebb, flooding: s.rising },
+    upcoming: s.upcoming,
+    stream: { kn, set: s.rising ? flood : ebb, flooding: s.rising },
   };
 }
+/** The tide for a local-waters area, for the panel. */
+export const tideSummary = (areaId, stations, start) => stationSummary(tideStationOf(areaId, stations), start, AREAS[areaId].tide);

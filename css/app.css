@@ -934,3 +934,4 @@ body.sim-online #sim-tack { min-width: 140px; font-size: 22px; }
 .sim-local button { margin-top: 6px; display: block; }
 .sim-tide { margin-top: 6px; }
 .sim-tide input[type='datetime-local'] { flex: 1; min-width: 0; }
+.sim-tide-quick { margin-top: 6px; flex-wrap: wrap; }

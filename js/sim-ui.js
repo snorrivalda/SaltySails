@@ -5,8 +5,8 @@ import { createSim, courseGeometry, SCENARIOS, STRATEGIES, RACE_FLEET, recoverSe
 import { BOAT_PRESETS } from './race.js';
 import { createFlowLayer } from './flow-layer.js';
 import { makeCoast, REGIONS } from './story.js';
-import { AREAS, areaAt, tideFor, tideSummary } from './local-waters.js';
-import { buildStations } from './tides.js';
+import { AREAS, areaAt, tideStationOf, stationTide, stationSummary } from './local-waters.js';
+import { buildStations, nearestStations } from './tides.js';
 import { destination } from './geo.js';
 
 // Coastlines we have (the Stories' regions), most detailed first: boats in the
@@ -192,7 +192,7 @@ export function initSim({ map, store, toast, race, stories }) {
 
   function describe() {
     const sc = SCENARIOS.find((s) => s.id === $('sim-scenario').value) ?? SCENARIOS[0];
-    $('sim-intro').innerHTML = `${localNote(sc)}<p>${esc(sc.intro)}</p><p class="sim-watch"><b>Watch for:</b> ${esc(sc.watch)}</p>`;
+    $('sim-intro').innerHTML = `${localNote(sc)}${tideBlock(sc)}<p>${esc(sc.intro)}</p><p class="sim-watch"><b>Watch for:</b> ${esc(sc.watch)}</p>`;
     $('sim-custom').hidden = !sc.custom;
     if (fleetBox.dataset.sc !== sc.id) {
       fillFleet(sc);
@@ -226,15 +226,71 @@ export function initSim({ map, store, toast, race, stories }) {
   const forInput = (min) => new Date(min * 60000).toISOString().slice(0, 16);
   const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
   const compass = (d) => COMPASS[Math.round((((d % 360) + 360) % 360) / 22.5) % 16];
+  /**
+   * Does this race's stream follow the tide table? Local waters and the tide
+   * lesson, while their own current is used (not one added on the Sail tab).
+   */
+  const usesTide = (sc) => (online?.cfg ? online.cfg.tideStart != null : !!(sc.local || sc.current?.tidal) && $('sim-current').value === 'lesson');
+  /** The tide station for a race: the area's own, or (the lesson) the nearest to the course: { st, nm }. */
+  function tideStationFor(sc) {
+    if (!tideStations) return null;
+    if (sc.local) return { st: tideStationOf(sc.area, tideStations), nm: 0 };
+    const c = race.getCourse();
+    if (!c) return null;
+    const g = courseGeometry(c);
+    const n = nearestStations(tideStations, g.frame.toLatLon({ u: (g.uMin + g.uMax) / 2, v: 0 }), 1)[0];
+    return n ? { st: n.station, nm: n.nm } : null;
+  }
   /** The tide at the start of the race, for the panel. */
   function tideLine(sc) {
     if (!tideStations) return 'Loading the tide table…';
     const start = raceStart();
-    const t = tideSummary(sc.area, tideStations, start);
+    const at = tideStationFor(sc);
+    if (!at) return 'Lay a course to get the tide at the nearest tide station.';
+    const sense = sc.local ? AREAS[sc.area].tide : { springKn: sc.current.kn, ...sc.current.tidal };
+    const t = stationSummary(at.st, start, sense);
     if (!t) return 'The tide table covers 2026 only: no tidal stream at this time.';
     const ev = ([time, h, k]) => `${k === 'H' ? 'high' : 'low'} water ${hhmm(time)} (${h.toFixed(1)} m)`;
-    const st = t.stream.kn < 0.05 ? 'slack water — the stream is turning' : `${t.stream.flooding ? 'flooding in' : 'ebbing out'}, ${t.stream.kn.toFixed(1)} kn towards ${compass(t.stream.set)} in the open water, less by the shore`;
-    return `${esc(t.station)} ${hhmm(start)}: ${t.rising ? 'rising' : 'falling'}, ${t.height.toFixed(1)} m — ${ev(t.prev)}, ${ev(t.next)}. Stream: ${st}.`;
+    const where = at.nm > 1 ? ` (the nearest tide station, ${Math.round(at.nm)} NM away)` : '';
+    let st;
+    if (t.stream.kn < 0.05) st = 'slack water — the stream is turning';
+    else if (sc.local) st = `${t.stream.flooding ? 'flooding in' : 'ebbing out'}, ${t.stream.kn.toFixed(1)} kn towards ${compass(t.stream.set)} in the open water, less by the shore`;
+    else st = `${t.stream.flooding ? 'flood, running up the course — with you upwind' : 'ebb, running down the course — against you upwind'}, about ${t.stream.kn.toFixed(1)} kn (more on the right, less on the left)`;
+    return `${esc(t.station)}${where} ${hhmm(start)}: ${t.rising ? 'rising' : 'falling'}, ${t.height.toFixed(1)} m — ${ev(t.prev)}, ${ev(t.next)}. Stream: ${st}.`;
+  }
+  /** Race time and the tide at the start (local waters and the tide lesson). */
+  function tideBlock(sc) {
+    if (!usesTide(sc)) return '';
+    loadTides();
+    const off = online ? 'disabled' : '';
+    const quick = sc.local
+      ? ''
+      : `<span class="row sim-tide-quick"><button type="button" id="sim-tide-ebb" ${off}>Tide against you</button><button type="button" id="sim-tide-turn" ${off}>Tide turning in the race</button></span>`;
+    return `<div class="sim-tide"><label>Race time <small class="muted">(Icelandic time)</small>
+      <span class="row"><input type="datetime-local" id="sim-tide-when" value="${forInput(raceStart())}" ${off}><button type="button" id="sim-tide-now" ${off}>Now</button></span></label>
+      ${quick}<p class="small" id="sim-tide-info">${tideLine(sc)}</p></div>`;
+  }
+  /**
+   * Quick race times for the tide lesson, from the next turns of the tide: a strong
+   * ebb (two hours after high water), or the ebb dying and the flood coming in
+   * during the race (20 minutes before low water).
+   */
+  function quickTime(kind) {
+    const sc = SCENARIOS.find((x) => x.id === $('sim-scenario').value);
+    const at = sc && tideStationFor(sc);
+    if (!at) return toast(tideStations ? 'Lay a course first' : 'Loading the tide table…');
+    const from = Math.max(raceStart(), at.st.events[0]?.[0] ?? 0);
+    const shift = kind === 'ebb' ? 120 : -20;
+    const fits = ([t, , k]) => t + shift > from && k === (kind === 'ebb' ? 'H' : 'L');
+    // the next one in sailing hours (08:00–21:00), else the next one at all
+    const day = ([t]) => {
+      const h = new Date((t + shift) * 60000).getUTCHours();
+      return h >= 8 && h <= 21;
+    };
+    const ev = at.st.events.find((e) => fits(e) && day(e)) ?? at.st.events.find(fits);
+    if (!ev) return toast('The tide table covers 2026 only');
+    store.set('simTideTime', forInput(ev[0] + shift));
+    changed();
   }
 
   /** Local waters: where it is, and a button to lay a course there for this wind. */
@@ -248,10 +304,7 @@ export function initSim({ map, store, toast, race, stories }) {
       here
         ? 'your course is here: the coast, the fjords and the hills shape the wind.'
         : 'your course is somewhere else, so you only get this wind, not the place. Lay a course here to sail it with the shore, the fjords and the hills.'
-    } <button type="button" class="sim-lay-local">${here ? 'Lay the course again, to this wind' : `Lay a course in ${esc(a.short)}`}</button></p>
-    <div class="sim-tide"><label>Race time <small class="muted">(Icelandic time)</small>
-      <span class="row"><input type="datetime-local" id="sim-tide-when" value="${forInput(raceStart())}" ${online ? 'disabled' : ''}><button type="button" id="sim-tide-now" ${online ? 'disabled' : ''}>Now</button></span></label>
-      <p class="small" id="sim-tide-info">${tideLine(sc)}</p></div>`;
+    } <button type="button" class="sim-lay-local">${here ? 'Lay the course again, to this wind' : `Lay a course in ${esc(a.short)}`}</button></p>`;
   }
   $('sim-intro').addEventListener('change', (e) => {
     if (e.target.id !== 'sim-tide-when') return;
@@ -263,6 +316,8 @@ export function initSim({ map, store, toast, race, stories }) {
       store.set('simTideTime', '');
       return changed();
     }
+    if (e.target.id === 'sim-tide-ebb') return quickTime('ebb');
+    if (e.target.id === 'sim-tide-turn') return quickTime('turn');
     if (!e.target.closest('.sim-lay-local')) return;
     if (online) return toast('Online race on: the course is the host’s');
     const sc = SCENARIOS.find((s) => s.id === $('sim-scenario').value);
@@ -522,9 +577,10 @@ export function initSim({ map, store, toast, race, stories }) {
     }
     // local waters: the tidal stream from the tide table at the race's time
     let tide = null;
-    if (sc.local) {
+    // (and the tide lesson: the nearest tide station to the course)
+    if (cfg ? cfg.tideStart != null : usesTide(sc)) {
       loadTides();
-      tide = tideStations ? tideFor(sc.area, tideStations, raceStart()) : null;
+      tide = stationTide(tideStationFor(sc)?.st, raceStart());
     }
     sim = cfg
       ? createSim({ scenario: sc, geom, boat: BOAT_PRESETS[cfg.boat] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: cfg.shadow, current: cfg.current, others: cfg.others, isLand, inshore: cfg.inshore, tide })
@@ -943,8 +999,8 @@ export function initSim({ map, store, toast, race, stories }) {
         others: othersSettings(),
         inshore: g ? inshoreFor(g, coast) : 0,
         computers: fleet().filter((x) => x !== 'user'),
-        tideStart: sc.local ? raceStart() : null,
-        coastReady: (!g || !!coast || !COAST_ORDER.some((r) => coasts.get(r) === null)) && (!sc.local || !!tideStations || (loadTides(), false)),
+        tideStart: usesTide(sc) ? raceStart() : null,
+        coastReady: (!g || !!coast || !COAST_ORDER.some((r) => coasts.get(r) === null)) && (!usesTide(sc) || !!tideStations || (loadTides(), false)),
       };
     },
     /**

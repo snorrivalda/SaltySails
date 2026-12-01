@@ -305,12 +305,14 @@ export const SCENARIOS = [
   {
     id: 'tide',
     title: 'Tide against you',
-    intro: 'The tidal current flows straight down the course, against you upwind. It is strongest in the deep water on the right and weakest in the shallows on the left. After 35 minutes the tide turns.',
-    watch: 'Watch the blue current arrows. Who gets to the first mark first? What changes after the tide turns?',
+    intro: 'The tidal stream runs straight down the course on the ebb (falling tide), against you upwind, and up it on the flood (rising tide). It is strongest in the deep water on the right and weakest in the shallows on the left. Its strength and when it turns come from the tide table at the nearest tide station, at the race time you pick: strongest half way between high and low water, slack at the turn, stronger at springs than at neaps.',
+    watch: 'Watch the blue current arrows. Who gets to the first mark first? What changes when the tide turns?',
     lesson: 'Upwind against the tide, get out of the current — sail in the shallow water where it is weaker. When the tide is with you, go where it is strongest. Always check the tide table before racing!',
     seed: 16,
     wind: { kn: 9, osc: { amp: 4, period: 7 } },
-    current: { set: 180, kn: 0.8, sideKn: 0.8, turnMin: 35 },
+    // without a tide table: foul, turning after 35 minutes. With one (`tidal`): the
+    // ebb runs down the course, the flood up it; kn and sideKn are for mean springs.
+    current: { set: 180, kn: 0.8, sideKn: 0.8, turnMin: 35, tidal: { flood: 0, ebb: 180 } },
   },
   {
     id: 'start',
@@ -586,10 +588,11 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
    * floods in while the tide rises and ebbs out while it falls, as strong as the
    * tide changes: slack at high and low water, strongest half way.
    */
-  function tidalStream(c, t) {
+  function tidalStream(c, t, kn = c.kn) {
     const s = tide?.(t);
     if (!s || !s.springRate) return null;
-    return { set: s.rate >= 0 ? c.flood : c.ebb, kn: (c.kn * Math.abs(s.rate)) / s.springRate };
+    const sense = c.tide ? c : c.tidal;
+    return { set: s.rate >= 0 ? sense.flood : sense.ebb, kn: (kn * Math.abs(s.rate)) / s.springRate };
   }
 
   function currentAt(u, v, t) {
@@ -597,12 +600,16 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     if (!c || !(c.kn || c.sideKn)) return { set: 0, kn: 0 };
     let set = c.set;
     let k;
-    if (c.tide) {
-      const s = tidalStream(c, t);
+    const across = Math.max(0, c.kn + (c.sideKn || 0) * clamp(v / W, -1.5, 1.5)); // stronger on one side
+    if (c.tide || (c.tidal && tide)) {
+      // follows the tide table (a local area always; the tide lesson when there is a table)
+      const s = tidalStream(c, t, across);
       if (!s) return { set: 0, kn: 0 }; // no tide table for this time
       ({ set, kn: k } = s);
-    } else k = Math.max(0, c.kn + (c.sideKn || 0) * clamp(v / W, -1.5, 1.5));
-    if (c.turnMin != null) k *= clamp((c.turnMin - t) / 8, -1, 1); // slack, then the other way
+    } else {
+      k = across;
+      if (c.turnMin != null) k *= clamp((c.turnMin - t) / 8, -1, 1); // slack, then the other way
+    }
     if (c.shore && land) {
       // a tidal stream runs weaker close to the shore
       const sh = land.shore(u, v);
@@ -634,7 +641,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     windAt,
     currentAt,
     /** The tidal stream now (set relative to the course, kn), when it follows the tide table. */
-    tideNow: () => (sc.current?.tide ? tidalStream(sc.current, sim.t) : null),
+    tideNow: () => (sc.current?.tide || (sc.current?.tidal && tide) ? tidalStream(sc.current, sim.t) : null),
     inshore: ins,
     hasLand: !!land?.any,
     isLand: (u, v) => !!isLand && isLand(u, v),
