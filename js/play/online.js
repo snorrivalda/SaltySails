@@ -20,7 +20,7 @@
 // Free tier: about 1 message a second from the host while racing, a few from
 // each player per race. The key below is Supabase's *publishable* key: it is
 // meant to be in the page.
-import { MAX_PLAYERS, esc, cleanName, newCode, parseCode, playersFrom, seats, colourOf, initial, buildFleet, roomsFrom, cleanSetup, resultsFrom, ordinal } from './net-core.js';
+import { MAX_PLAYERS, esc, cleanName, newCode, parseCode, playersFrom, seats, colourOf, initial, boatLetters, buildFleet, roomsFrom, cleanSetup, resultsFrom, ordinal } from './net-core.js';
 import { STRATEGIES, SCENARIOS } from '../sim.js';
 import { BOAT_PRESETS } from '../race.js';
 
@@ -31,6 +31,14 @@ const HB_MS = 2500; // host heartbeat when no snapshots go (paused, counting dow
 const SILENT_MS = 5000; // no word from the host's phone this long: it's asleep or offline
 const GONE_MS = 12000; // the host not in the room this long: the room is closed
 const COUNTDOWN_MS = 5000;
+// localStorage 'ss.netDebug' = true: log the messages in the console
+const DEBUG = (() => {
+  try {
+    return localStorage.getItem('ss.netDebug') === 'true';
+  } catch {
+    return false;
+  }
+})();
 const KNOWN = { strategies: Object.keys(STRATEGIES), boats: Object.keys(BOAT_PRESETS), scenarios: SCENARIOS.map((s) => s.id) };
 
 const clock = (min) => {
@@ -191,6 +199,7 @@ export function initOnline({ store, toast, course, sim: simUi, selectTab }) {
     const r = room;
     const on = (event, fn) =>
       channel.on('broadcast', { event }, ({ payload }) => {
+        if (DEBUG) console.log('online <-', event, JSON.stringify(payload).length);
         if (room !== r || !payload || typeof payload !== 'object') return;
         try {
           fn(payload);
@@ -274,6 +283,7 @@ export function initOnline({ store, toast, course, sim: simUi, selectTab }) {
   function send(event, payload) {
     if (!room || room.conn !== 'on') return;
     room.lastSent = Date.now();
+    if (DEBUG) console.log('online ->', event, JSON.stringify(payload).length);
     room.channel.send({ type: 'broadcast', event, payload }).catch(() => {});
   }
 
@@ -460,10 +470,11 @@ export function initOnline({ store, toast, course, sim: simUi, selectTab }) {
     r.lastSnap = now;
     const s = sim.snapshot();
     if (final) s.done = true;
-    send('snap', { r: r.raceId, s });
+    const id = r.raceId;
+    send('snap', { r: id, s });
     if (final) {
-      // the last one matters: send it again in case it was lost
-      setTimeout(() => room === r && r.raceId && send('snap', { r: r.raceId, s }), 1500);
+      // the last one matters: send it again in case it was lost (unless a new race has started)
+      setTimeout(() => room === r && r.raceId === id && send('snap', { r: id, s }), 1500);
       finished();
     }
   }
@@ -589,6 +600,8 @@ export function initOnline({ store, toast, course, sim: simUi, selectTab }) {
         else if (!r.host && !r.fleetIds.has(me.id)) msg = 'Watching — you sail in the next race';
       }
     }
+    // the lesson's Start/Pause button waits for the countdown
+    document.body.classList.toggle('net-counting', r?.status === 'countdown');
     banner.textContent = msg;
     banner.hidden = !msg;
     if (r?.status === 'countdown') {
@@ -729,12 +742,13 @@ export function initOnline({ store, toast, course, sim: simUi, selectTab }) {
     }[r.status];
     root.querySelector('#net-status').innerHTML = `${statusText}${cfg ? ` · ${esc(cfg.title)} · ${esc(BOAT_PRESETS[cfg.boat]?.label ?? cfg.boat)}${r.cfg ? ` · ×${r.cfg.speed}` : ''}` : ''}${r.conn === 'lost' ? ' · <span class="sim-header">reconnecting…</span>' : ''}`;
     const { sail } = seats(r.players);
+    const letters = boatLetters(sail.map((p) => p.name));
     const inRace = (id) => !r.started || r.fleetIds.has(id);
     root.querySelector('#net-players').innerHTML = r.players
       .map((p) => {
         const i = sail.indexOf(p);
         const tag = p.host ? 'host' : i < 0 ? 'watching' : !inRace(p.id) ? 'next race' : '';
-        return `<li><span class="sim-dot" style="background:${i < 0 ? '#777' : colourOf(i)}">${esc(initial(p.name))}</span> <span class="grow">${esc(p.name)}${p.id === me.id ? ' <b>(you)</b>' : ''}</span><span class="muted small">${tag}</span></li>`;
+        return `<li><span class="sim-dot" style="background:${i < 0 ? '#777' : colourOf(i)}">${esc(i < 0 ? initial(p.name) : letters[i])}</span> <span class="grow">${esc(p.name)}${p.id === me.id ? ' <b>(you)</b>' : ''}</span><span class="muted small">${tag}</span></li>`;
       })
       .join('');
     const aKey = `${r.status}|${r.paused}|${r.host}`;

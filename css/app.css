@@ -886,7 +886,7 @@ label.check[hidden] { display: none; }
 .net-code { display: flex; align-items: center; gap: 10px; font-size: 18px; }
 .net-code b { font-size: 28px; letter-spacing: 4px; font-variant-numeric: tabular-nums; color: var(--accent); }
 /* lesson controls that don't apply in an online race */
-body.sim-online #sim-reset, body.sim-online #sim-skip, body.sim-online #sim-speed, body.sim-online-guest #sim-play { display: none; }
+body.sim-online #sim-reset, body.sim-online #sim-skip, body.sim-online #sim-speed, body.sim-online-guest #sim-play, body.net-counting #sim-play { display: none; }
 body.sim-online #sim-tack { min-width: 140px; font-size: 22px; }
 /* your boat */
 .sim-me-ring {

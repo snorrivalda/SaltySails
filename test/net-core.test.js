@@ -11,6 +11,7 @@ import {
   playersFrom,
   seats,
   buildFleet,
+  boatLetters,
   roomsFrom,
   cleanSetup,
   resultsFrom,
@@ -80,8 +81,11 @@ test('players from presence: cleaned, in the order they came; seats for 12, the 
   const fleet = buildFleet(many, ['left', 'right']);
   assert.equal(fleet.length, MAX_PLAYERS + 2);
   assert.equal(new Set(fleet.slice(0, 12).map((e) => e.color)).size, 12, 'every sailor a different colour');
-  assert.deepEqual(fleet[0], { id: 'p0', strategy: 'user', label: 'S0', color: '#ff006e', short: 'S', you: { autoLayline: true } });
+  assert.deepEqual(fleet[0], { id: 'p0', strategy: 'user', label: 'S0', color: '#ff006e', short: 'S1', you: { autoLayline: true } });
   assert.deepEqual(fleet.slice(-2), ['left', 'right']);
+  assert.equal(fleet[0].short, 'S1', 'names that share an initial get numbers');
+  assert.equal(new Set(fleet.slice(0, 12).map((e) => e.short)).size, 12);
+  assert.deepEqual(boatLetters(['Anna', 'Bob', 'bjarni', '']), ['A', 'B1', 'B2', '?']);
 });
 
 test('lobby: rooms cleaned, a clashing code shows the first room, waiting rooms first', () => {

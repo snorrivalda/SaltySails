@@ -73,11 +73,22 @@ export function seats(players) {
 /** The colour for a sailor: by their place in the room, the same on every phone. */
 export const colourOf = (i) => COLOURS[i % COLOURS.length];
 
+/**
+ * The letters on the boats: each name's initial, or (when names share one) the
+ * initial and a number — A, B1, B2 — so every boat can be told apart.
+ */
+export function boatLetters(names) {
+  const first = names.map(initial);
+  const seen = {};
+  return first.map((c) => (first.filter((x) => x === c).length > 1 ? `${c}${(seen[c] = (seen[c] ?? 0) + 1)}` : c));
+}
+
 /** The fleet for a race: the players' boats, then the computer boats. */
 export function buildFleet(players, computers = []) {
   const { sail } = seats(players);
+  const letters = boatLetters(sail.map((p) => p.name));
   return [
-    ...sail.map((p, i) => ({ id: p.id, strategy: 'user', label: p.name, color: colourOf(i), short: initial(p.name), you: { autoLayline: !!p.autoLay } })),
+    ...sail.map((p, i) => ({ id: p.id, strategy: 'user', label: p.name, color: colourOf(i), short: letters[i], you: { autoLayline: !!p.autoLay } })),
     ...computers,
   ];
 }
@@ -130,7 +141,7 @@ export function cleanSetup(m, { strategies, boats, scenarios }) {
         strategy: 'user',
         label: cleanName(e.label) || 'Sailor',
         color: COLOUR_RE.test(e.color) ? e.color : '#888888',
-        short: initial(e.label),
+        short: /^[\p{L}\p{N}?]{1,3}$/u.test(e.short) ? e.short : initial(e.label),
         you: { autoLayline: !!e.you?.autoLayline },
       });
     } else return null;
