@@ -40,6 +40,10 @@ export function initSim({ map, store, toast, race, stories }) {
   let lastBoard = 0;
   let view = null; // map objects for the current sim
   let simKey = '';
+  // Online race (SaltySails Play): { role: 'host'|'guest', cfg, myId, send(cmd), onFrame(sim) }.
+  let online = null;
+  const myId = () => online?.myId ?? 'user';
+  const isMe = (b) => b.id === myId();
   const courseKey = (c) => (c ? `${c.id}:${c.twd}:${JSON.stringify(c.marks)}` : '');
 
   // Boats hidden from the chart (they keep racing): toggled from the leaderboard.
@@ -280,26 +284,35 @@ export function initSim({ map, store, toast, race, stories }) {
   });
   $('sim-speed').value = String(store.get('simSpeed', 10));
   $('sim-speed').addEventListener('change', () => store.set('simSpeed', Number($('sim-speed').value)));
-  $('sim-play').addEventListener('click', () => (playing ? pause() : play()));
-  $('sim-reset').addEventListener('click', () => reset());
+  $('sim-play').addEventListener('click', () => {
+    if (online?.role === 'guest') return toast('The host starts and pauses an online race');
+    if (online?.role === 'host') online.setPaused?.(playing);
+    playing ? pause() : play();
+  });
+  $('sim-reset').addEventListener('click', () => {
+    if (online) return toast('Online race: leave it on the Online tab first');
+    reset();
+  });
   $('sim-skip').addEventListener('click', () => {
-    if (!sim) return;
+    if (!sim || online) return;
     sim.runToEnd();
     pause();
     draw(true);
   });
   // One big button: GO before the start, then TACK / GYBE.
   const userAction = () => {
-    const me = sim?.boats.find((b) => b.strategy === 'user');
+    const me = sim?.boats.find(isMe);
     if (!me) return;
-    if (me.leg === 0 && !me.go) sim.go('user');
-    else sim.tack('user');
-    if (!playing && !sim.done) play();
+    const action = me.leg === 0 && !me.go ? 'go' : 'tack';
+    if (online?.role === 'guest') online.send({ a: action }); // the host decides; act now on this copy too
+    if (action === 'go') sim.go(me.id);
+    else sim.tack(me.id);
+    if (!playing && !sim.done && !online) play();
   };
   $('sim-tack').addEventListener('click', userAction);
   $('sim-lay').addEventListener('click', () => {
     const c = map.getCenter();
-    race.createTrainingCourse({ lat: c.lat, lon: c.lng }, Number($('rc-twd').value) || 0);
+    race.createTrainingCourse({ lat: c.lat, lon: c.lng }, race.windDir?.() ?? (Number(document.getElementById('rc-twd')?.value) || 0));
     reset();
     fit();
   });
@@ -329,9 +342,11 @@ export function initSim({ map, store, toast, race, stories }) {
     if (!playing) return;
     const realDt = Math.min(0.25, (now - lastFrame) / 1000);
     lastFrame = now;
-    sim.step(realDt * Number($('sim-speed').value));
+    sim.step(realDt * (online ? online.cfg.speed : Number($('sim-speed').value)));
     draw();
+    online?.onFrame?.(sim);
     if (sim.done || (sim.boats.every((b) => b.finishedAt != null || b.strategy === 'user') && userDone())) {
+      online?.onFrame?.(sim, true);
       pause();
       draw(true);
       return;
@@ -353,11 +368,11 @@ export function initSim({ map, store, toast, race, stories }) {
     const c = coasts.get(region);
     if (c === undefined) {
       coasts.set(region, null); // loading
-      fetch(REGIONS[region])
+      fetch(new URL(`../${REGIONS[region]}`, import.meta.url))
         .then((r) => r.json())
         .then((j) => {
           coasts.set(region, makeCoast(j));
-          if (!playing) reset();
+          if (!playing || online?.role === 'guest') reset();
         })
         .catch(() => coasts.delete(region));
     }
@@ -366,14 +381,17 @@ export function initSim({ map, store, toast, race, stories }) {
 
   function reset() {
     pause();
-    const sc = describe();
+    let sc = describe();
+    // online: the host's lesson and settings, the same on every phone
+    const cfg = online?.cfg;
+    if (cfg?.wind) sc = { ...sc, wind: cfg.wind, current: cfg.lessonCurrent ?? sc.current };
     const course = race.getCourse();
     $('sim-nocourse').hidden = !!course;
     $('sim-main').hidden = !course;
     clearView();
     sim = null;
     if (!course) return;
-    const f = fleet();
+    const f = cfg ? cfg.fleet : fleet();
     if (!f.length) {
       $('sim-board').innerHTML = '<p class="muted">Pick at least one boat below.</p>';
       return;
@@ -391,7 +409,9 @@ export function initSim({ map, store, toast, race, stories }) {
         toast(`Mark ${close.map((m) => m.name).join(', ')} is very close to land — boats may cut over the shore rounding it. Move the course out a little (drag ✥).`);
       }
     }
-    sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked, current: addedCurrent(), you: yourBoat(), others: othersSettings(), isLand, inshore: inshoreFor(geom, coast) });
+    sim = cfg
+      ? createSim({ scenario: sc, geom, boat: BOAT_PRESETS[cfg.boat] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: cfg.shadow, current: cfg.current, others: cfg.others, isLand, inshore: cfg.inshore })
+      : createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked, current: addedCurrent(), you: yourBoat(), others: othersSettings(), isLand, inshore: inshoreFor(geom, coast) });
     buildView();
     flow.reset();
     draw(true);
@@ -448,7 +468,7 @@ export function initSim({ map, store, toast, race, stories }) {
       const speed = speedTrails ? SPEED_COLOURS.map((c) => L.polyline([], { color: c, weight: 2.5, opacity: 0.95, interactive: false }).addTo(layer)) : [];
       const m = L.marker(toLL(b), {
         keyboard: false,
-        zIndexOffset: b.strategy === 'user' ? 900 : 800,
+        zIndexOffset: isMe(b) ? 900 : b.strategy === 'user' ? 850 : 800,
         icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="sim-boat" style="--c:${b.color}">${HULL}</div><span class="sim-bl" style="background:${b.color}">${esc(b.short)}</span>` }),
       })
         .bindTooltip(esc(b.label), { direction: 'top', offset: [0, -14] })
@@ -527,14 +547,14 @@ export function initSim({ map, store, toast, race, stories }) {
     const startCell = (b) => (b.wasOcs && b.startedAt == null ? 'OCS' : b.startedAt == null ? '—' : `+${clock(b.startedAt)}${b.wasOcs ? ' OCS' : ''}`);
     $('sim-board').innerHTML = `<table class="rc-tbl sim-tbl"><thead><tr><th></th><th>Boat</th><th>Next</th><th>m</th><th>kn</th>${startLesson ? '<th>Start</th>' : ''}<th>Tacks</th><th>Last move</th></tr></thead><tbody>${rank
       .map(
-        (b, i) => `<tr class="${b.strategy === 'user' ? 'sim-me' : ''}${hiddenBoats.has(b.id) ? ' sim-hidden' : ''}"><td><button class="sim-eye" data-boat="${b.id}" aria-pressed="${!hiddenBoats.has(b.id)}" title="${hiddenBoats.has(b.id) ? 'Show this boat on the chart' : 'Hide this boat from the chart'}">${hiddenBoats.has(b.id) ? '◌' : '👁'}</button>${i + 1}</td><td><span class="sim-dot" style="background:${b.color}">${esc(b.short)}</span> ${esc(b.label)}${b.shadowLoss > 0.08 && b.finishedAt == null ? ' <span title="In another boat\'s wind shadow">💨</span>' : ''}${b.recovering && b.finishedAt == null ? ' <span title="Still getting back on course and up to speed after the last tack or gybe">🐢</span>' : ''}</td>
+        (b, i) => `<tr class="${isMe(b) ? 'sim-me' : ''}${hiddenBoats.has(b.id) ? ' sim-hidden' : ''}"><td><button class="sim-eye" data-boat="${b.id}" aria-pressed="${!hiddenBoats.has(b.id)}" title="${hiddenBoats.has(b.id) ? 'Show this boat on the chart' : 'Hide this boat from the chart'}">${hiddenBoats.has(b.id) ? '◌' : '👁'}</button>${i + 1}</td><td><span class="sim-dot" style="background:${b.color}">${esc(b.short)}</span> ${esc(b.label)}${b.shadowLoss > 0.08 && b.finishedAt == null ? ' <span title="In another boat\'s wind shadow">💨</span>' : ''}${b.recovering && b.finishedAt == null ? ' <span title="Still getting back on course and up to speed after the last tack or gybe">🐢</span>' : ''}</td>
         <td>${b.finishedAt != null ? `🏁 ${clock(b.finishedAt)}` : esc(nextName(b))}</td><td>${b.finishedAt != null ? '' : Math.round(b.dist * 1852)}</td>
         <td>${b.finishedAt != null ? '' : (b.sog ?? 0).toFixed(1)}</td>${startLesson ? `<td>${startCell(b)}</td>` : ''}<td>${b.tacks}</td>
         <td class="sim-why">${b.finishedAt == null && b.why && sim.t - b.whyAt < 3 ? `tacked: ${esc(b.why)}` : ''}</td></tr>`,
       )
       .join('')}</tbody></table>`;
 
-    const me = sim.boats.find((b) => b.strategy === 'user');
+    const me = sim.boats.find(isMe);
     $('sim-you').hidden = !me;
     $('sim-tack').hidden = !me;
     if (me && me.leg === 0 && me.finishedAt == null) {
@@ -585,7 +605,7 @@ export function initSim({ map, store, toast, race, stories }) {
       $('sim-debrief').innerHTML = `<h3>Debrief</h3>
         ${(() => {
           if (!first) return '';
-          const verb = (b, you, other) => (b.strategy === 'user' ? you : other);
+          const verb = (b, you, other) => (isMe(b) ? you : other);
           const name = (b) => `<b style="color:${b.color}">${esc(b.label)}</b>`;
           if (startLesson) {
             // Who led at the windward mark (the start), and who won the race (start + tactics).
@@ -724,7 +744,7 @@ export function initSim({ map, store, toast, race, stories }) {
         else if (b === leader) gap = sim.t < 0 ? '' : 'lead';
         else gap = winner ? `${Math.round(sim.toGo(b) * 1852)} m to go` : `+${Math.round((sim.toGo(b) - lead) * 1852)} m`;
         const flags = `${b.shadowLoss > 0.08 && b.finishedAt == null ? '💨' : ''}${b.recovering && b.finishedAt == null ? '🐢' : ''}`;
-        return `<tr class="${b.strategy === 'user' ? 'me' : ''}"><td>${pos}</td><td><span class="sim-dot" style="background:${b.color}">${esc(b.short)}</span></td><td class="g">${gap}</td><td>${b.finishedAt != null ? '' : `${(b.sog ?? 0).toFixed(1)}<small>kn</small>`}</td><td>${b.tacks}<small>⟲</small></td><td>${flags}</td></tr>`;
+        return `<tr class="${isMe(b) ? 'me' : ''}"><td>${pos}</td><td><span class="sim-dot" style="background:${b.color}">${esc(b.short)}</span></td><td class="g">${gap}</td><td>${b.finishedAt != null ? '' : `${(b.sog ?? 0).toFixed(1)}<small>kn</small>`}</td><td>${b.tacks}<small>⟲</small></td><td>${flags}</td></tr>`;
       })
       .join('')}</tbody></table>`;
   }
@@ -771,6 +791,67 @@ export function initSim({ map, store, toast, race, stories }) {
 
   return {
     layer,
+    /**
+     * The lesson set up on this phone, for an online race: everything the other
+     * phones need to build exactly the same race (the course comes separately).
+     */
+    onlineSetup() {
+      const sc = describe();
+      const course = race.getCourse();
+      const g = course ? courseGeometry(course) : null;
+      const coast = g ? coastFor(g) : null;
+      return {
+        scenarioId: sc.id,
+        title: sc.title,
+        wind: sc.custom ? JSON.parse(JSON.stringify(sc.wind)) : null,
+        lessonCurrent: sc.custom ? JSON.parse(JSON.stringify(sc.current)) : null,
+        boat: $('sim-boat').value,
+        shadow: $('sim-shadow').checked,
+        current: addedCurrent(),
+        others: othersSettings(),
+        inshore: g ? inshoreFor(g, coast) : 0,
+        computers: fleet().filter((x) => x !== 'user'),
+        coastReady: !g || !!coast || !COAST_ORDER.some((r) => coasts.get(r) === null),
+      };
+    },
+    /** Start an online race on this phone: host (runs it) or guest (shows the host's race). */
+    startOnline(o) {
+      online = o;
+      $('sim-scenario').value = o.cfg.scenarioId;
+      $('sim-scenario').disabled = true;
+      reset();
+      fit();
+      play(); // the host runs the race; guests run a copy between the host's snapshots
+    },
+    /** Guest: show the host's latest snapshot. */
+    applySnapshot(snap) {
+      if (!sim || online?.role !== 'guest') return;
+      sim.applySnapshot(snap);
+      draw();
+      if (snap.done) {
+        pause();
+        draw(true);
+      } else if (!playing) play();
+    },
+    /** Host: a player pressed TACK/GYBE or GO. */
+    command(id, a) {
+      if (!sim || online?.role !== 'host') return;
+      if (a === 'go') sim.go(id);
+      else if (a === 'tack') sim.tack(id);
+    },
+    pauseOnline(on) {
+      if (!online) return;
+      if (on) pause();
+      else play();
+    },
+    stopOnline() {
+      online = null;
+      $('sim-scenario').disabled = false;
+      $('sim-scenario').value = store.get('simScenario', 'shifty');
+      reset();
+    },
+    getSim: () => sim,
+    isPlaying: () => playing,
     /** Called when the Sim tab is shown or hidden. */
     /** Called when the Sim tab is shown or hidden. */
     setActive(on) {

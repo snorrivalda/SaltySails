@@ -364,7 +364,8 @@ const MAX_MIN = 180;
 
 /**
  * Create a simulation. `geom` from courseGeometry(); `boat` targets (BOAT_PRESETS);
- * `fleet` list of strategy ids (one boat each; 'user' is steered by you).
+ * `fleet` list of strategy ids (one boat each; 'user' is steered by you), or player
+ * entries { id, strategy: 'user', label, color, short, you } for online races.
  */
 /**
  * Current you can add to any lesson, relative to the course: 'foul' runs down the
@@ -595,9 +596,16 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
 
   // Line up the fleet. Normal races: just below the line at the gun, on starboard.
   // Start lesson: each boat waits at its chosen spot below the line before the gun.
-  fleet.forEach((strategy, i) => {
-    const st = STRATEGIES[strategy];
-    const plan = sc.prestartMin ? st.start ?? { f: (i + 0.5) / fleet.length, late: 0, early: 0 } : null;
+  // A fleet entry is a strategy id, or (online races) a player's boat:
+  // { id, strategy: 'user', label, color, short, you: { tackEff, … } }.
+  fleet.forEach((entry, i) => {
+    const player = typeof entry === 'object' ? entry : null;
+    const strategy = player ? player.strategy ?? 'user' : entry;
+    const st = { ...STRATEGIES[strategy], ...(player ? { label: player.label, color: player.color, short: player.short, tip: 'A player.' } : {}) };
+    const humans = fleet.filter((e) => typeof e === 'object').length;
+    // several players: spread them along the line (start lesson too)
+    const start = player && humans > 1 ? { f: (i + 0.5) / fleet.length, late: 0, early: 0 } : st.start;
+    const plan = sc.prestartMin ? start ?? { f: (i + 0.5) / fleet.length, late: 0, early: 0 } : null;
     const f = plan ? plan.f : (i + 0.5) / fleet.length;
     const onLine = lineAt(f);
     let pos = { u: onLine.u + lineN.u * 0.004, v: onLine.v + lineN.v * 0.004 };
@@ -608,7 +616,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     }
     const w = windAt(pos.u, pos.v, sim.t);
     sim.boats.push({
-      id: strategy,
+      id: player ? player.id : strategy,
       strategy,
       ...st,
       plan,
@@ -648,7 +656,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       hoistUntil: -10,
       wasUp: false,
       // your boat's settings, and the computer boats' tack/gybe efficiency (default 50%)
-      ...(strategy === 'user' && you ? youSettings(you) : {}),
+      ...(strategy === 'user' && (player?.you || you) ? youSettings(player?.you || you) : {}),
       ...(strategy !== 'user' && others ? youSettings({ tackEff: others.tackEff ?? 0.5, gybeEff: others.gybeEff ?? 0.5 }) : {}),
     });
   });
@@ -1198,6 +1206,26 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
         (a, b) =>
           (a.finishedAt ?? Infinity) - (b.finishedAt ?? Infinity) || b.leg - a.leg || (b.sub || 0) - (a.sub || 0) || a.dist - b.dist,
       );
+
+  // ---- online races: the host sends snapshots, the other players show them
+  const SNAP_KEYS = ['u', 'v', 'heading', 'sog', 'speed', 'tack', 'mode', 'leg', 'sub', 'dist', 'finishedAt', 'tacks', 'shadowLoss', 'recovering', 'why', 'whyAt', 'go', 'ocs', 'wasOcs', 'startedAt', 'hint'];
+  const r4 = (x) => (typeof x === 'number' ? Math.round(x * 1e5) / 1e5 : x);
+  /** The race now, compactly: { t, done, b: [[id, …SNAP_KEYS]] }. */
+  sim.snapshot = () => ({ t: r4(sim.t), done: sim.done, b: sim.boats.map((b) => [b.id, ...SNAP_KEYS.map((k) => r4(b[k] ?? null))]) });
+  /** Show a snapshot from the host (this copy of the race isn't stepped). */
+  sim.applySnapshot = (snap) => {
+    sim.t = snap.t;
+    sim.done = !!snap.done;
+    for (const row of snap.b) {
+      const b = sim.boats.find((x) => x.id === row[0]);
+      if (!b) continue;
+      SNAP_KEYS.forEach((k, i) => (b[k] = row[i + 1]));
+      b.wind = windAt(b.u, b.v, sim.t);
+      b.avgDir += angleDiff(b.wind.dir, b.avgDir) * 0.05;
+      const last = b.trail[b.trail.length - 1];
+      if (Math.hypot(b.u - last.u, b.v - last.v) > 0.004) b.trail.push({ u: b.u, v: b.v, s: b.sog ?? 0 });
+    }
+  };
 
   /** Distance still to sail (NM) along the course, mark to mark (0 once finished). */
   sim.toGo = (b) => {

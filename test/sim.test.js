@@ -429,3 +429,25 @@ test('computer boats: adjustable tack and gybe efficiency (50% = as before)', ()
   assert.ok(avg(race({ tackEff: 0, gybeEff: 0 })) > avg(race(null)) + 3, 'clumsy tacks make the fleet much slower');
   assert.ok(avg(race({ tackEff: 1, gybeEff: 1 })) < avg(race(null)), 'clean tacks make it faster');
 });
+
+test('online: several players, each steered by id; snapshots replay the race on another copy', () => {
+  const players = [
+    { id: 'p1', strategy: 'user', label: 'Anna', color: '#f00', short: 'A', you: { autoLayline: true } },
+    { id: 'p2', strategy: 'user', label: 'Bjarni', color: '#0f0', short: 'B', you: { autoLayline: true, tackEff: 0 } },
+  ];
+  const make = () => createSim({ scenario: scenario('shifty'), geom, boat: BOAT_PRESETS.optimist, fleet: [...players, 'left'] });
+  const host = make();
+  const copy = make();
+  assert.deepEqual(host.boats.map((b) => b.id), ['p1', 'p2', 'left']);
+  assert.equal(host.boats[1].label, 'Bjarni');
+  host.step(120);
+  host.tack('p2');
+  host.step(60);
+  assert.ok(host.boats[1].tacks >= 1 && host.boats[0].tacks === 0, 'only the player who pressed tacks');
+  copy.applySnapshot(JSON.parse(JSON.stringify(host.snapshot())));
+  assert.ok(Math.abs(copy.t - host.t) < 1e-4);
+  for (let i = 0; i < 3; i++) assert.ok(Math.hypot(copy.boats[i].u - host.boats[i].u, copy.boats[i].v - host.boats[i].v) < 1e-4);
+  assert.equal(copy.boats[1].tacks, host.boats[1].tacks);
+  while (!host.done && host.t < 120) host.step(30);
+  assert.ok(host.boats.every((b) => b.finishedAt > 0), 'everyone finishes');
+});

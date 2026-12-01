@@ -42,7 +42,7 @@ export function initStories({ map, store, race }) {
     const story = STORIES.find((s) => s.id === $('st-story').value) ?? STORIES[0];
     if (!coasts.has(story.region)) {
       $('st-chapter').textContent = 'Loading the coastline…';
-      const res = await fetch(REGIONS[story.region]);
+      const res = await fetch(new URL(`../${REGIONS[story.region]}`, import.meta.url));
       coasts.set(story.region, makeCoast(await res.json()));
     }
     coast = coasts.get(story.region);
