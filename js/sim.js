@@ -215,6 +215,7 @@ export function landGrid(landFn, geom) {
         relax(i, j, 1, -1, R2);
       }
   }
+  const fields = new Map();
   const cell = (u, v) => {
     const i = Math.round((u - u0) / C);
     const j = Math.round((v + vMax) / C);
@@ -239,8 +240,146 @@ export function landGrid(landFn, geom) {
       if (!gu && !gv) return null;
       return { d: D[k] * C, out: deg(Math.atan2(gv, gu)) };
     },
+    /**
+     * The way round the land: if land lies between `from` and `to`, the farthest
+     * point along the shortest sea route to `to` that can be seen from `from`
+     * (sail for that, then the next); null when the way is clear.
+     */
+    via(from, to) {
+      if (!any || clear(from, to)) return null;
+      const kt = sea(cell(to.u, to.v));
+      const kf = sea(cell(from.u, from.v));
+      if (kt < 0 || kf < 0) return null;
+      const F = field(kt);
+      if (!(F[kf] < Infinity)) return { cut: true }; // no way round by sea (at the chart's detail)
+      let k = kf;
+      let best = null;
+      for (let s = 0; s < 4 * (nu + nv); s++) {
+        const i = Math.floor(k / nv);
+        const j = k % nv;
+        let next = -1;
+        for (const [di, dj] of NB) {
+          const a = i + di;
+          const b = j + dj;
+          if (a < 0 || b < 0 || a >= nu || b >= nv) continue;
+          const n = a * nv + b;
+          if (F[n] < (next < 0 ? F[k] : F[next])) next = n;
+        }
+        if (next < 0) break;
+        k = next;
+        const p = pt(k);
+        if (clear(from, p)) best = p;
+        else if (best) break;
+      }
+      return best ?? pt(k);
+    },
   };
+
+  /** The cell itself if it is water, else the nearest water cell within ~4 cells (a mark or a boat right by the shore). */
+  function sea(k) {
+    if (k < 0 || !L[k]) return k;
+    const i = Math.floor(k / nv);
+    const j = k % nv;
+    let best = -1;
+    let bd = Infinity;
+    for (let di = -4; di <= 4; di++)
+      for (let dj = -4; dj <= 4; dj++) {
+        const a = i + di;
+        const b = j + dj;
+        if (a < 0 || b < 0 || a >= nu || b >= nv || L[a * nv + b]) continue;
+        const d = di * di + dj * dj;
+        if (d < bd) [bd, best] = [d, a * nv + b];
+      }
+    return best;
+  }
+  function pt(k) {
+    return { u: u0 + Math.floor(k / nv) * C, v: -vMax + (k % nv) * C };
+  }
+  /** Open water all the way from a to b (checked every half cell)? */
+  function clear(a, b) {
+    const n = Math.ceil(Math.hypot(b.u - a.u, b.v - a.v) / (C / 2));
+    for (let s = 1; s < n; s++) {
+      const k = cell(a.u + ((b.u - a.u) * s) / n, a.v + ((b.v - a.v) * s) / n);
+      if (k >= 0 && L[k]) return false;
+    }
+    return true;
+  }
+  /** Sea distance (cells) to the cell k0, round the land (Dijkstra; kept per target). */
+  function field(k0) {
+    let F = fields.get(k0);
+    if (F) return F;
+    F = new Float32Array(nu * nv).fill(Infinity);
+    // binary min-heap in typed arrays (cost, cell): no garbage, fast on a phone
+    let cap = 4096;
+    let hc = new Float32Array(cap);
+    let hk = new Int32Array(cap);
+    let size = 0;
+    const push = (c, n) => {
+      if (size === cap) {
+        cap *= 2;
+        const c2 = new Float32Array(cap);
+        const k2 = new Int32Array(cap);
+        c2.set(hc);
+        k2.set(hk);
+        hc = c2;
+        hk = k2;
+      }
+      let x = size++;
+      while (x > 0) {
+        const y = (x - 1) >> 1;
+        if (hc[y] <= c) break;
+        hc[x] = hc[y];
+        hk[x] = hk[y];
+        x = y;
+      }
+      hc[x] = c;
+      hk[x] = n;
+    };
+    F[k0] = 0;
+    push(0, k0);
+    while (size) {
+      const c = hc[0];
+      const k = hk[0];
+      // pop: move the last entry down from the top
+      const lc = hc[--size];
+      const lk = hk[size];
+      let x = 0;
+      for (;;) {
+        const l = 2 * x + 1;
+        if (l >= size) break;
+        const m = l + 1 < size && hc[l + 1] < hc[l] ? l + 1 : l;
+        if (hc[m] >= lc) break;
+        hc[x] = hc[m];
+        hk[x] = hk[m];
+        x = m;
+      }
+      hc[x] = lc;
+      hk[x] = lk;
+      if (c > F[k]) continue;
+      const i = Math.floor(k / nv);
+      const j = k % nv;
+      for (let q = 0; q < 8; q++) {
+        const di = NB[q][0];
+        const dj = NB[q][1];
+        const a = i + di;
+        const b = j + dj;
+        if (a < 0 || b < 0 || a >= nu || b >= nv) continue;
+        const n = a * nv + b;
+        if (L[n]) continue;
+        // keep a little off the shore: the cells right by it cost more
+        const w = (di && dj ? R2 : 1) * (D[n] < 2 ? 1.6 : 1);
+        if (c + w < F[n]) {
+          F[n] = c + w;
+          push(c + w, n);
+        }
+      }
+    }
+    if (fields.size > 40) fields.clear();
+    fields.set(k0, F);
+    return F;
+  }
 }
+const NB = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
 /**
  * Lesson scenarios. Angles relative to the course axis (+ = veer, wind shifts
@@ -721,7 +860,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       ocs: false,
       wasOcs: false,
       go: false,
-      trail: [{ u: pos.u, v: pos.v, s: 0 }], // s = speed over the ground there (kn)
+      trail: [{ u: pos.u, v: pos.v, s: 0, t: -Infinity }], // s = speed over the ground there (kn), t = race time (min)
       avgDir: w.dir,
       wind: w,
       shadowLoss: 0,
@@ -946,12 +1085,35 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     for (let f = 0.1; f <= 1.001; f += 0.1) if (isLand(b.u + far * f * Math.cos(rad(h)), b.v + far * f * Math.sin(rad(h)))) return far * f;
     return Infinity;
   };
-  const landAhead = (b, h) => seaRoom(b, h) <= lookNm(b);
+  /**
+   * Land ahead that matters: not the shore beyond the mark the boat is sailing to
+   * (a mark laid close to the shore is reached first, then rounded).
+   */
+  const landAhead = (b, h, room = seaRoom(b, h)) => {
+    if (room > lookNm(b)) return false;
+    const m = M[b.rounding?.[b.sub]?.mark ?? seq[b.leg]];
+    return !(m && room > dist(b, m) + MARK_CLEAR && Math.abs(angleDiff(brgTo(b, m), h)) < 60);
+  };
+  /** The next point on the sea route to `mark` when land is in the way (worked out every 2 s). */
+  const viaFor = (b, mark) => {
+    const c = b.viaCache;
+    if (c && c.key !== `${mark.u.toFixed(4)},${mark.v.toFixed(4)}`) b.landCut = false; // a new mark: look again
+    if (!land?.any || (!b.landCut && atMark(b))) return null;
+    const key = `${mark.u.toFixed(4)},${mark.v.toFixed(4)}`;
+    if (c && c.key === key && Math.abs(sim.t - c.t) < 2 / 60) return c.p;
+    let p = land.via(b, mark);
+    // the mark can't be reached by sea at the chart's detail (a narrow gap, a mark laid
+    // right by the shore): don't dodge the land for it, just sail there
+    b.landCut = !!p?.cut;
+    if (b.landCut) p = null;
+    b.viaCache = { key, t: sim.t, p };
+    return p;
+  };
   /** Close to the mark being rounded: round it, whatever the shore (the mark is in the water). */
   const atMark = (b) => {
     const id = b.rounding?.[b.sub]?.mark ?? seq[b.leg];
     const m = M[id];
-    return (!!m && dist(b, m) < MARK_ZONE) || (!!isLand && isLand(b.u, b.v)); // (or already over the shore line: sail on out)
+    return (!!m && dist(b, m) < MARK_ZONE) || (!!isLand && isLand(b.u, b.v)) || !!b.landCut; // (or already over the shore line: sail on out)
   };
 
   /**
@@ -1063,6 +1225,16 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     // Aim for the boat's spot on the line, but no higher than close-hauled.
     const toSpot = brgTo(b, b.spot);
     const closeHauled = Math.abs(angleDiff(toSpot, w.dir)) < boat.tackTwa ? w.dir - boat.tackTwa : toSpot;
+    // Your boat before the gun: sail where you steer it (find a gap, check the line),
+    // then GO to sheet in for the line from wherever you are.
+    if (b.strategy === 'user' && !b.go && b.preHdg != null && !b.ocs) {
+      b.spot = spotAt(clamp(lineFrac(b), 0.05, 0.95));
+      if (t >= 0.5) b.go = true;
+      else {
+        b.tack = angleDiff(b.preHdg, w.dir) > 0 ? 1 : -1;
+        return b.preHdg;
+      }
+    }
     if (t < 0) {
       if (!b.go) {
         if (b.strategy !== 'user') {
@@ -1104,9 +1276,11 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       heading = startHeading(b, w, t);
       b.dist = Math.max(0, belowLine(b));
     } else {
-      const tgt = target(b);
+      const mark = target(b);
+      // land in the way: sail for the next point on the way round it
+      const tgt = viaFor(b, mark) ?? mark;
       const brg = brgTo(b, tgt);
-      b.dist = dist(b, tgt);
+      b.dist = dist(b, mark);
       const twaT = Math.abs(angleDiff(brg, w.dir));
       const spdEst = Math.max(1, b.speed);
       // Heading that makes good the bearing to the target, allowing for the current.
@@ -1133,7 +1307,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
         const ready = t >= b.maneuverUntil;
         // land ahead: tack (or gybe) if the other way has more room
         const room = seaRoom(b, w.dir + b.tack * A);
-        const shore = !atMark(b) && room <= lookNm(b) && seaRoom(b, w.dir - b.tack * A) > room && t - b.lastTackAt > SHORE_MIN;
+        const shore = !atMark(b) && landAhead(b, w.dir + b.tack * A, room) && seaRoom(b, w.dir - b.tack * A) > room && t - b.lastTackAt > SHORE_MIN;
         if (shore && ready) doTack(b, up ? 'tacked off the shore' : 'gybed off the shore');
         else if (b.strategy === 'user' && !rounding) {
           if (b.pendingTack && ready) doTack(b, 'you');
@@ -1202,7 +1376,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     b.heading = heading;
     b.twa = Math.abs(angleDiff(heading, w.dir));
     const maneuver = t < b.maneuverUntil;
-    const luffing = b.leg === 0 && !b.go && !b.ocs;
+    const luffing = b.leg === 0 && !b.go && !b.ocs && b.preHdg == null;
     // the slow spell after the windward mark: hoisting the spinnaker / bearing away and easing
     if (b.mode === 'up') b.wasUp = true;
     else if (b.mode === 'down' && b.wasUp) {
@@ -1228,7 +1402,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     b.u += (c.du * dt) / 3600;
     b.v += (c.dv * dt) / 3600;
     const last = b.trail[b.trail.length - 1];
-    if (Math.hypot(b.u - last.u, b.v - last.v) > 0.004) b.trail.push({ u: b.u, v: b.v, s: b.sog ?? 0 });
+    if (Math.hypot(b.u - last.u, b.v - last.v) > 0.004) b.trail.push({ u: b.u, v: b.v, s: b.sog ?? 0, t: sim.t });
 
     // Progress: start, mark roundings, finish.
     const tNew = t + dt / 60;
@@ -1295,7 +1469,20 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
   /** Start lesson: the user's boat sheets in and goes for the line. */
   sim.go = (id = 'user') => {
     const b = sim.boats.find((x) => x.id === id);
-    if (b) b.go = true;
+    if (!b) return;
+    b.go = true;
+    b.preHdg = null;
+  };
+  /**
+   * Before the gun: steer your boat yourself (course-frame heading, absolute so a
+   * repeated online message does no harm). It stops waiting and sails; GO again
+   * to sheet in for the line.
+   */
+  sim.preSteer = (id = 'user', hdg) => {
+    const b = sim.boats.find((x) => x.id === id);
+    if (!b || b.leg !== 0 || b.finishedAt != null || !Number.isFinite(hdg)) return;
+    b.preHdg = ((hdg % 360) + 360) % 360;
+    b.go = false;
   };
 
   /** Pre-start numbers for a boat: NM below the line, minutes to the line at full speed. */
@@ -1311,7 +1498,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       );
 
   // ---- online races: the host sends snapshots, the other players show them
-  const SNAP_KEYS = ['u', 'v', 'heading', 'sog', 'speed', 'tack', 'mode', 'leg', 'sub', 'dist', 'finishedAt', 'tacks', 'shadowLoss', 'recovering', 'why', 'whyAt', 'go', 'ocs', 'wasOcs', 'startedAt', 'hint', 'steer'];
+  const SNAP_KEYS = ['u', 'v', 'heading', 'sog', 'speed', 'tack', 'mode', 'leg', 'sub', 'dist', 'finishedAt', 'tacks', 'shadowLoss', 'recovering', 'why', 'whyAt', 'go', 'ocs', 'wasOcs', 'startedAt', 'hint', 'steer', 'preHdg'];
   const r4 = (x) => (typeof x === 'number' ? Math.round(x * 1e5) / 1e5 : x);
   /** The race now, compactly: { t, done, b: [[id, …SNAP_KEYS]] }. */
   sim.snapshot = () => ({ t: r4(sim.t), done: sim.done, b: sim.boats.map((b) => [b.id, ...SNAP_KEYS.map((k) => r4(b[k] ?? null))]) });
@@ -1334,7 +1521,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       b.wind = windAt(b.u, b.v, sim.t);
       b.avgDir += angleDiff(b.wind.dir, b.avgDir) * 0.05;
       const last = b.trail[b.trail.length - 1];
-      if (Math.hypot(b.u - last.u, b.v - last.v) > 0.004) b.trail.push({ u: b.u, v: b.v, s: b.sog ?? 0 });
+      if (Math.hypot(b.u - last.u, b.v - last.v) > 0.004) b.trail.push({ u: b.u, v: b.v, s: b.sog ?? 0, t: sim.t });
     }
   };
 

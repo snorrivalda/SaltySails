@@ -167,6 +167,8 @@ export function cleanSetup(m, { strategies, boats, scenarios }) {
       others: data(c.others),
       inshore: Math.max(0, Math.min(1, num(c.inshore))),
       speed: [1, 2, 3, 5].includes(c.speed) ? c.speed : 1,
+      // minutes of countdown before the gun, sailing into position (0: straight into the race)
+      prestart: [0, 1, 2, 3].includes(c.prestart) ? c.prestart : 0,
       // local waters: the race's time, for the tidal stream (minutes since 1970, UTC)
       tideStart: Number.isFinite(c.tideStart) ? c.tideStart : null,
       fleet,

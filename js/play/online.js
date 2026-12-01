@@ -226,8 +226,8 @@ export function initOnline({ store, toast, course, sim: simUi, selectTab }) {
       render();
     });
     on('cmd', (p) => {
-      if (p.r !== r.raceId || typeof p.id !== 'string' || !r.fleetIds.has(p.id) || !['tack', 'go', 'steer'].includes(p.a)) return;
-      if (p.a === 'steer' && !Number.isFinite(p.d)) return;
+      if (p.r !== r.raceId || typeof p.id !== 'string' || !r.fleetIds.has(p.id) || !['tack', 'go', 'steer', 'turn'].includes(p.a)) return;
+      if ((p.a === 'steer' || p.a === 'turn') && !Number.isFinite(p.d)) return;
       simUi.command(p.id, p.a, p.d);
     });
     on('need', () => {

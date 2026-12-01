@@ -474,3 +474,23 @@ test('your boat can head up or bear away downwind, and goes back to the best ang
   if (me.mode === 'up') assert.equal(me.steer, 0, 'back to the best angle on the beat');
   assert.ok(sim.snapshot().b[0].length > 1);
 });
+
+test('before the gun you can sail your boat into position, then GO for the line from there', () => {
+  const sc = { ...scenario('shifty'), prestartMin: 2 };
+  const sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS.dinghy, fleet: ['user', 'shifts'] });
+  const me = sim.boats[0];
+  assert.ok(sim.t < -1.9 && me.leg === 0);
+  const start = { u: me.u, v: me.v };
+  sim.step(10);
+  assert.ok(Math.hypot(me.u - start.u, me.v - start.v) < 0.005, 'waits (luffing) until you steer');
+  sim.preSteer('user', me.wind.dir + 100); // a reach along the line
+  for (let i = 0; i < 40; i++) sim.step(1);
+  assert.ok(Math.hypot(me.u - start.u, me.v - start.v) > 0.03, 'sails where you steer it');
+  assert.ok(Math.abs(me.heading - ((me.wind.dir + 100 + 360) % 360)) < 1 || Math.abs(me.heading - (me.wind.dir + 100)) < 1);
+  sim.go('user');
+  assert.equal(me.preHdg, null);
+  while (me.leg === 0 && sim.t < 3) sim.step(1);
+  assert.ok(me.leg >= 1 || me.ocs, 'started (or over early)');
+  // a snapshot carries the pre-start heading for online races
+  assert.ok(sim.snapshot().b[0].length > 20);
+});

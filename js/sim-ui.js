@@ -372,6 +372,34 @@ export function initSim({ map, store, toast, race, stories }) {
       draw(true);
     }
   });
+  // A countdown before the race: sail your boat into position, then GO for the line.
+  $('sim-prestart').value = String(store.get('simPrestart', 2));
+  $('sim-prestart').addEventListener('change', () => {
+    store.set('simPrestart', Number($('sim-prestart').value));
+    changed();
+  });
+  // How much of each boat's track to show (race minutes): the whole race gets busy.
+  let trailLen = Number(store.get('simTrailLen', 2));
+  $('sim-traillen').value = String(trailLen);
+  if ($('sim-traillen').value !== String(trailLen)) $('sim-traillen').value = '2';
+  $('sim-traillen').addEventListener('change', () => {
+    trailLen = Number($('sim-traillen').value);
+    store.set('simTrailLen', trailLen);
+    draw(true);
+  });
+  /** Index of the first trail point to draw (trail points are in time order). */
+  const trailStart = (tr) => {
+    if (trailLen >= 1e8) return 0;
+    const from = sim.t - trailLen;
+    let lo = 0;
+    let hi = tr.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((tr[mid].t ?? -Infinity) < from) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
   const topSpeed = () => (BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy).reachSpeed;
   const speedBand = (kn) => clamp(Math.floor(((kn || 0) / topSpeed()) * SPEED_COLOURS.length), 0, SPEED_COLOURS.length - 1);
   function speedKey() {
@@ -477,6 +505,20 @@ export function initSim({ map, store, toast, race, stories }) {
     if (online?.role === 'guest') mySteer = { d: me.steer, until: performance.now() + 2500 };
     draw(true);
   };
+  // Before the gun: turn your boat 10° at a time and sail it into position.
+  let myTurn = null;
+  const turn = (dir) => {
+    const me = sim?.boats.find(isMe);
+    if (!me || me.leg !== 0 || me.finishedAt != null || sim.t >= 0) return;
+    const h = (me.preHdg ?? me.heading) + dir * 10;
+    sim.preSteer(me.id, h);
+    if (online) online.send({ a: 'turn', d: me.preHdg });
+    if (online?.role === 'guest') myTurn = { d: me.preHdg, until: performance.now() + 2500 };
+    if (!playing && !sim.done && !online) play();
+    draw(true);
+  };
+  $('sim-turn-left').addEventListener('click', () => turn(-1));
+  $('sim-turn-right').addEventListener('click', () => turn(1));
   $('sim-steer-up').addEventListener('click', () => steer(-1));
   $('sim-steer-down').addEventListener('click', () => steer(1));
   $('sim-lay').addEventListener('click', () => {
@@ -490,6 +532,9 @@ export function initSim({ map, store, toast, race, stories }) {
     if (e.code === 'Space' || e.key === 't') {
       e.preventDefault();
       userAction();
+    } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !$('sim-turn').hidden) {
+      e.preventDefault();
+      turn(e.key === 'ArrowLeft' ? -1 : 1);
     } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !$('sim-steer').hidden) {
       e.preventDefault();
       steer(e.key === 'ArrowUp' ? -1 : 1);
@@ -566,6 +611,8 @@ export function initSim({ map, store, toast, race, stories }) {
     // online: the host's lesson and settings, the same on every phone
     const cfg = online?.cfg;
     if (cfg?.wind) sc = { ...sc, wind: cfg.wind, current: cfg.lessonCurrent ?? sc.current };
+    const pre = cfg ? cfg.prestart ?? 0 : Number($('sim-prestart').value);
+    if (pre > 0) sc = { ...sc, prestartMin: pre };
     const course = race.getCourse();
     $('sim-nocourse').hidden = !!course;
     $('sim-main').hidden = !course;
@@ -762,8 +809,10 @@ export function initSim({ map, store, toast, race, stories }) {
       v.m.setLatLng(toLL(o ? { u: b.u + o.du, v: b.v + o.dv } : b));
       const el = box?.querySelector('.sim-boat');
       if (el) el.style.transform = `translate(-50%,-50%) rotate(${axis + b.heading + (o?.dh ?? 0)}deg)`;
-      if (force || b.trail.length !== v.n) {
-        const pts = [...b.trail, { u: b.u, v: b.v, s: b.sog }];
+      const first = trailLen > 0 ? trailStart(b.trail) : b.trail.length;
+      if (force || b.trail.length !== v.n || first !== v.first) {
+        v.first = first;
+        const pts = trailLen > 0 ? [...b.trail.slice(first), { u: b.u, v: b.v, s: b.sog }] : [];
         v.trail.setLatLngs(pts.map(toLL));
         if (v.speed.length) {
           // one multi-line per colour band: each piece coloured by its speed
@@ -825,6 +874,12 @@ export function initSim({ map, store, toast, race, stories }) {
     const me = sim.boats.find(isMe);
     $('sim-you').hidden = !me;
     $('sim-tack').hidden = !me;
+    const turning = !!me && me.leg === 0 && sim.t < 0 && me.finishedAt == null;
+    $('sim-turn').hidden = !turning;
+    if (turning) {
+      const twa = Math.round(Math.abs(((((me.heading - me.wind.dir) % 360) + 540) % 360) - 180));
+      $('sim-pre').textContent = me.preHdg == null ? (me.go ? 'going' : 'waiting') : twa < 35 ? 'head to wind' : `${twa}° to wind`;
+    }
     const steering = !!me && me.mode === 'down' && me.finishedAt == null && me.leg > 0;
     $('sim-steer').hidden = !steering;
     if (steering) {
@@ -844,7 +899,8 @@ export function initSim({ map, store, toast, race, stories }) {
         : sim.t < 0
           ? `Gun in <b>${clock(left)}</b> · ${Math.round(Math.max(0, li.below) * 1852)} m below the line<br>
              At full speed you reach the line in <b>${clock(li.minutes)}</b><br>
-             ${me.go ? 'Going!' : spare > 0.02 ? `<span class="sim-lift">Time to burn: ${clock(spare)}</span> — press GO when it reaches 0:00` : '<span class="sim-header">GO now!</span>'}`
+             ${me.go ? 'Going!' : spare > 0.02 ? `<span class="sim-lift">Time to burn: ${clock(spare)}</span> — press GO when it reaches 0:00` : '<span class="sim-header">GO now!</span>'}<br>
+             <span class="muted">↺ Left / Right ↻ (or the ← → keys) to sail into position, then GO for the line</span>`
           : me.go
             ? `Gun! ${Math.round(Math.max(0, li.below) * 1852)} m to the line`
             : '<span class="sim-header">The gun has gone — GO!</span>';
@@ -1086,6 +1142,7 @@ export function initSim({ map, store, toast, race, stories }) {
         others: othersSettings(),
         inshore: g ? inshoreFor(g, coast) : 0,
         computers: fleet().filter((x) => x !== 'user'),
+        prestart: Number($('sim-prestart').value),
         tideStart: usesTide(sc) ? raceStart() : null,
         coastReady: (!g || !!coast || !COAST_ORDER.some((r) => coasts.get(r) === null)) && (!usesTide(sc) || !!tideStations || (loadTides(), false)),
       };
@@ -1123,6 +1180,9 @@ export function initSim({ map, store, toast, race, stories }) {
       if (mySteer && performance.now() > mySteer.until) mySteer = null;
       const meB = mySteer && sim.boats.find((b) => b.id === me);
       if (meB) meB.steer = mySteer.d;
+      if (myTurn && performance.now() > myTurn.until) myTurn = null;
+      const meT = myTurn && sim.boats.find((b) => b.id === me);
+      if (meT && !meT.go) meT.preHdg = myTurn.d;
       for (const b of sim.boats) {
         const w = was.get(b.id);
         if (!w) continue;
@@ -1148,6 +1208,7 @@ export function initSim({ map, store, toast, race, stories }) {
       if (a === 'go') sim.go(id);
       else if (a === 'tack') sim.tack(id);
       else if (a === 'steer') sim.steer(id, Number(d));
+      else if (a === 'turn') sim.preSteer(id, Number(d));
       else if (a === 'auto') b.autoLayline = b.go = true; // the player left: sail their boat home
     },
     /** Pause or run this phone's copy (host's pause, the countdown, the host's phone asleep). */
