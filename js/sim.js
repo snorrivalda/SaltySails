@@ -356,6 +356,8 @@ const LAND_LOOK_NM = 0.016; // …and at least ~30 m
 const LEE_NM = 0.35; // look this far upwind for land (wind shadow)
 const LEE_DECAY = 0.1; // the shadow fades over about this distance (NM)
 const SHORE_BEND_NM = 0.12; // the wind bends to the shoreline within this distance
+const STEER_MIN_TWA = 95; // your boat can head up downwind as far as just below a beam reach
+const STEER_STEP = 5; // ° per press of Head up / Bear away
 const RECOVER_OFF = 15; // ° off the best angle just after a tack/gybe, while recovering
 const MARK_ZONE = 0.03; // ~55 m: inside this boats just round the mark
 const SHORE_MIN = 0.4; // min between tacks off the shore (otherwise boats ping-pong in a bay) // min between layline tacks (no dithering on the layline)
@@ -726,6 +728,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       mode: 'up',
       dist: 0,
       pendingTack: false,
+      steer: 0, // your boat downwind: degrees deeper (+, bear away) or hotter (−, head up) than the best angle
       // manoeuvres: speed kept through a tack/gybe, how long it takes (× the boat's time),
       // and the slow spell after the windward mark (spinnaker hoist / easing the sheets)
       keep: 0.45, // speed kept through the current manoeuvre
@@ -1163,8 +1166,15 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
           heading = direct;
           if (up && Math.abs(angleDiff(heading, w.dir)) < A) heading = w.dir + b.tack * A;
         } else heading = w.dir + b.tack * A;
+        // Your boat downwind: steer hotter or deeper than the best angle to chase a puff
+        // (hotter is faster but further to sail; deeper is slower but more straight at the mark).
+        if (b.strategy === 'user' && !up && !rounding && b.steer) {
+          const a = angleDiff(heading, w.dir);
+          heading = w.dir + (Math.sign(a) || b.tack) * clamp(Math.abs(a) + b.steer, STEER_MIN_TWA, 180);
+        }
       }
     }
+    if (b.mode !== 'down') b.steer = 0; // back to the best angle at the next run
 
     // Land close ahead even so (a bay, an island upwind on both tacks, a mark course over
     // a point): steer along the shore — the nearest heading on this tack with sea room.
@@ -1270,6 +1280,18 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     if (b && b.finishedAt == null) b.pendingTack = true;
   };
 
+  /**
+   * Your boat downwind: steer `deg` degrees deeper (+) or hotter (−) than the best
+   * gybing angle (absolute, so a repeated online message does no harm). Kept within
+   * a broad reach and a dead run.
+   */
+  sim.steer = (id = 'user', deg = 0) => {
+    const b = sim.boats.find((x) => x.id === id);
+    if (!b || b.finishedAt != null || !Number.isFinite(deg)) return;
+    b.steer = clamp(Math.round(deg), STEER_MIN_TWA - boat.gybeTwa, 180 - boat.gybeTwa);
+  };
+  sim.STEER_STEP = STEER_STEP;
+
   /** Start lesson: the user's boat sheets in and goes for the line. */
   sim.go = (id = 'user') => {
     const b = sim.boats.find((x) => x.id === id);
@@ -1289,7 +1311,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       );
 
   // ---- online races: the host sends snapshots, the other players show them
-  const SNAP_KEYS = ['u', 'v', 'heading', 'sog', 'speed', 'tack', 'mode', 'leg', 'sub', 'dist', 'finishedAt', 'tacks', 'shadowLoss', 'recovering', 'why', 'whyAt', 'go', 'ocs', 'wasOcs', 'startedAt', 'hint'];
+  const SNAP_KEYS = ['u', 'v', 'heading', 'sog', 'speed', 'tack', 'mode', 'leg', 'sub', 'dist', 'finishedAt', 'tacks', 'shadowLoss', 'recovering', 'why', 'whyAt', 'go', 'ocs', 'wasOcs', 'startedAt', 'hint', 'steer'];
   const r4 = (x) => (typeof x === 'number' ? Math.round(x * 1e5) / 1e5 : x);
   /** The race now, compactly: { t, done, b: [[id, …SNAP_KEYS]] }. */
   sim.snapshot = () => ({ t: r4(sim.t), done: sim.done, b: sim.boats.map((b) => [b.id, ...SNAP_KEYS.map((k) => r4(b[k] ?? null))]) });

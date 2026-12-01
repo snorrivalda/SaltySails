@@ -802,6 +802,12 @@ label.check input { width: 22px; min-height: 22px; height: 22px; flex: none; acc
 .sim-you { display: flex; gap: 12px; align-items: center; margin: 8px 0; }
 .sim-tack { flex: none; min-width: 110px; min-height: 64px; font-size: 20px; font-weight: 800; background: #ff006e; border-color: #ff006e; color: #fff; }
 .sim-tack:disabled { opacity: 0.4; }
+.sim-steer { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.sim-steer[hidden] { display: none; }
+.sim-steer button { min-height: 48px; padding: 0 10px; font-weight: 700; }
+.sim-twa { min-width: 64px; line-height: 1.1; text-align: center; font-variant-numeric: tabular-nums; font-weight: 700; font-size: 13px; }
+/* puffs and holes: soft-edged patches (an SVG blur on each) */
+.sim-puff { pointer-events: none; }
 .sim-lift { color: var(--ok); font-weight: 700; }
 .sim-header { color: #ff8fa3; font-weight: 700; }
 .sim-tbl tr.sim-me td { background: rgba(255, 0, 110, 0.15); }

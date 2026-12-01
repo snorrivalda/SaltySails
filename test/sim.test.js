@@ -451,3 +451,26 @@ test('online: several players, each steered by id; snapshots replay the race on 
   while (!host.done && host.t < 120) host.step(30);
   assert.ok(host.boats.every((b) => b.finishedAt > 0), 'everyone finishes');
 });
+
+test('your boat can head up or bear away downwind, and goes back to the best angle upwind', () => {
+  const boat = BOAT_PRESETS.dinghy;
+  const sim = createSim({ scenario: scenario('shifty'), geom, boat, fleet: ['user'], you: { autoLayline: true } });
+  const me = sim.boats[0];
+  sim.go('user');
+  let n = 0;
+  while (me.mode !== 'down' && n++ < 20000) sim.step(1);
+  assert.equal(me.mode, 'down', 'reaches a run');
+  for (let i = 0; i < 1200 && (me.recovering || sim.t < me.maneuverUntil || me.hoistUntil > sim.t); i++) sim.step(1);
+  sim.step(1);
+  const best = me.twa;
+  sim.steer('user', -20);
+  sim.step(1);
+  if (me.mode === 'down' && !me.recovering) near(me.twa, Math.max(95, best - 20), 1.5, 'headed up 20°');
+  sim.steer('user', 99);
+  assert.equal(me.steer, 180 - boat.gybeTwa, 'bearing away stops at a dead run');
+  sim.steer('user', -99);
+  assert.equal(me.steer, 95 - boat.gybeTwa, 'heading up stops just below a beam reach');
+  while (me.mode !== 'up' && me.finishedAt == null && n++ < 40000) sim.step(1);
+  if (me.mode === 'up') assert.equal(me.steer, 0, 'back to the best angle on the beat');
+  assert.ok(sim.snapshot().b[0].length > 1);
+});

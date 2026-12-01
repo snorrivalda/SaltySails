@@ -1,7 +1,7 @@
 /* global L */
 // Sim tab: plays out lesson scenarios on the Race-tab course with a fleet of
 // computer boats (one per strategy) and, optionally, a boat you steer yourself.
-import { createSim, courseGeometry, SCENARIOS, STRATEGIES, RACE_FLEET, recoverSec } from './sim.js';
+import { createSim, courseGeometry, SCENARIOS, STRATEGIES, RACE_FLEET, recoverSec, mulberry32 } from './sim.js';
 import { BOAT_PRESETS } from './race.js';
 import { createFlowLayer } from './flow-layer.js';
 import { makeCoast, REGIONS } from './story.js';
@@ -467,6 +467,18 @@ export function initSim({ map, store, toast, race, stories }) {
     if (!playing && !sim.done && !online) play();
   };
   $('sim-tack').addEventListener('click', userAction);
+  // Downwind: steer hotter or deeper than the best angle to sail into a puff.
+  let mySteer = null; // guest: what you set, kept until the host's snapshots catch up
+  const steer = (dir) => {
+    const me = sim?.boats.find(isMe);
+    if (!me || me.finishedAt != null || me.mode !== 'down') return;
+    sim.steer(me.id, (me.steer || 0) + dir * sim.STEER_STEP);
+    if (online) online.send({ a: 'steer', d: me.steer });
+    if (online?.role === 'guest') mySteer = { d: me.steer, until: performance.now() + 2500 };
+    draw(true);
+  };
+  $('sim-steer-up').addEventListener('click', () => steer(-1));
+  $('sim-steer-down').addEventListener('click', () => steer(1));
   $('sim-lay').addEventListener('click', () => {
     const c = map.getCenter();
     race.createTrainingCourse({ lat: c.lat, lon: c.lng }, race.windDir?.() ?? (Number(document.getElementById('rc-twd')?.value) || 0));
@@ -478,6 +490,9 @@ export function initSim({ map, store, toast, race, stories }) {
     if (e.code === 'Space' || e.key === 't') {
       e.preventDefault();
       userAction();
+    } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !$('sim-steer').hidden) {
+      e.preventDefault();
+      steer(e.key === 'ArrowUp' ? -1 : 1);
     }
   });
 
@@ -621,6 +636,61 @@ export function initSim({ map, store, toast, race, stories }) {
     labelMin: 0.1,
   });
 
+  // ------------------------------------------------------------------ puffs
+  // Each puff gets a seeded outline: a few slow ripples round its edge, stretched
+  // along the wind (patches of breeze are longer than they are wide), drawn twice:
+  // a large faint halo and a smaller darker core set off-centre, both blurred.
+  const PUFF_PTS = 36;
+  function ripples(rnd, n, amp) {
+    return Array.from({ length: n }, (_, j) => ({ k: j + 2, a: amp * (0.4 + 0.6 * rnd()) / (1 + 0.35 * j), ph: rnd() * 2 * Math.PI, w: (rnd() * 2 - 1) * 0.02 }));
+  }
+  function puffShape(i) {
+    const rnd = mulberry32(9173 * (i + 1) + 17);
+    const hole = sim.puffs()[i]?.kn < 0;
+    return {
+      halo: { s: 1.15, along: 1.3 + 0.3 * rnd(), across: 0.85, du: 0, dv: 0, rip: ripples(rnd, 5, 0.22), turn: (rnd() * 2 - 1) * 0.35 },
+      core: { s: 0.6, along: 1.2 + 0.4 * rnd(), across: 0.8, du: (rnd() * 2 - 1) * 0.25, dv: (rnd() * 2 - 1) * 0.25, rip: ripples(rnd, 4, 0.28), turn: (rnd() * 2 - 1) * 0.5 },
+      haloOp: hole ? 0.22 : 0.17,
+      coreOp: hole ? 0.3 : 0.26,
+    };
+  }
+  function blob(p, sh, t) {
+    const pts = [];
+    const c = Math.cos(sh.turn);
+    const sn = Math.sin(sh.turn);
+    for (let j = 0; j < PUFF_PTS; j++) {
+      const th = (j / PUFF_PTS) * 2 * Math.PI;
+      let r = 1;
+      for (const q of sh.rip) r += q.a * Math.sin(q.k * th + q.ph + q.w * t);
+      const x = Math.cos(th) * r * sh.along; // along the wind (the course axis)
+      const y = Math.sin(th) * r * sh.across;
+      const R = p.r * sh.s;
+      pts.push(toLL({ u: p.u + (sh.du + x * c - y * sn) * R, v: p.v + (sh.dv + x * sn + y * c) * R }));
+    }
+    return pts;
+  }
+  // soft edges: an SVG blur sized to each patch (so it looks the same at any zoom)
+  function blur(poly, id) {
+    const el = poly.getElement?.();
+    const svg = el?.ownerSVGElement;
+    if (!svg) return;
+    if (!svg.querySelector('#ss-puff-halo')) {
+      const NS = 'http://www.w3.org/2000/svg';
+      const defs = svg.querySelector('defs') ?? svg.insertBefore(document.createElementNS(NS, 'defs'), svg.firstChild);
+      for (const [fid, sd] of [['ss-puff-halo', 0.09], ['ss-puff-core', 0.07]]) {
+        const f = document.createElementNS(NS, 'filter');
+        f.setAttribute('id', fid);
+        f.setAttribute('primitiveUnits', 'objectBoundingBox');
+        for (const [k, v] of [['x', '-40%'], ['y', '-40%'], ['width', '180%'], ['height', '180%']]) f.setAttribute(k, v);
+        const g = document.createElementNS(NS, 'feGaussianBlur');
+        g.setAttribute('stdDeviation', String(sd));
+        f.appendChild(g);
+        defs.appendChild(f);
+      }
+    }
+    el.setAttribute('filter', `url(#${id})`);
+  }
+
   function clearView() {
     layer.clearLayers();
     view = null;
@@ -630,11 +700,17 @@ export function initSim({ map, store, toast, race, stories }) {
     const W = geom.W;
     view = { puffs: [], boats: new Map(), front: null, shadows: new Map() };
     speedKey();
-    // puffs dark (ruffled water), holes pale (glassy water)
-    for (const p of sim.puffs())
-      view.puffs.push(
-        L.circle([0, 0], p.kn < 0 ? { radius: 10, stroke: false, fillColor: '#e8f4ff', fillOpacity: 0.35, interactive: false } : { radius: 10, stroke: false, fillColor: '#0b3d91', fillOpacity: 0.28, interactive: false }).addTo(layer),
-      );
+    // puffs dark (ruffled water), holes pale (glassy water): irregular soft-edged
+    // patches, a faint wide halo round a darker core, slowly changing shape
+    for (const [i, p] of sim.puffs().entries()) {
+      const hole = p.kn < 0;
+      const fill = hole ? '#e8f4ff' : '#0b3d91';
+      const halo = L.polygon([[0, 0]], { stroke: false, fillColor: fill, fillOpacity: hole ? 0.22 : 0.17, interactive: false, smoothFactor: 0, className: 'sim-puff' }).addTo(layer);
+      const core = L.polygon([[0, 0]], { stroke: false, fillColor: fill, fillOpacity: hole ? 0.3 : 0.24, interactive: false, smoothFactor: 0, className: 'sim-puff' }).addTo(layer);
+      blur(halo, 'ss-puff-halo');
+      blur(core, 'ss-puff-core');
+      view.puffs.push({ halo, core, shape: puffShape(i), ref: Math.abs(p.kn) || 1 });
+    }
     if (sim.scenario.wind.breeze) view.front = L.polyline([], { color: '#fff', weight: 2, dashArray: '8 6', opacity: 0.9, interactive: false }).addTo(layer);
     for (const b of sim.boats) {
       view.shadows.set(b.id, L.polygon([], { stroke: false, fillColor: '#0a1a2a', fillOpacity: 0.22, interactive: false }).addTo(layer));
@@ -706,8 +782,12 @@ export function initSim({ map, store, toast, race, stories }) {
     }
     for (const [id, poly] of view.shadows) if (!live.has(id)) poly.setLatLngs([]);
     for (const [i, p] of sim.puffs().entries()) {
-      view.puffs[i].setLatLng(toLL(p));
-      view.puffs[i].setRadius(p.r * 1852);
+      const v = view.puffs[i];
+      if (!v) continue;
+      // a hill gust fades as it runs out across the water
+      const k = Math.min(1, Math.max(0.25, Math.abs(p.kn) / v.ref));
+      v.halo.setLatLngs(blob(p, v.shape.halo, sim.t)).setStyle({ fillOpacity: v.shape.haloOp * k });
+      v.core.setLatLngs(blob(p, v.shape.core, sim.t)).setStyle({ fillOpacity: v.shape.coreOp * k });
     }
     if (view.front) {
       const f = sim.frontLine();
@@ -745,6 +825,13 @@ export function initSim({ map, store, toast, race, stories }) {
     const me = sim.boats.find(isMe);
     $('sim-you').hidden = !me;
     $('sim-tack').hidden = !me;
+    const steering = !!me && me.mode === 'down' && me.finishedAt == null && me.leg > 0;
+    $('sim-steer').hidden = !steering;
+    if (steering) {
+      const s = me.steer || 0;
+      $('sim-twa').textContent = s ? `${Math.abs(s)}° ${s > 0 ? 'deeper' : 'hotter'}` : 'best angle';
+      $('sim-twa').title = `Wind angle now ${Math.round(me.twa)}°`;
+    }
     if (me && me.leg === 0 && me.finishedAt == null) {
       // Before (and just after) the gun: time and distance to the line.
       const li = sim.lineInfo(me);
@@ -778,7 +865,7 @@ export function initSim({ map, store, toast, race, stories }) {
         me.finishedAt != null
           ? `Finished in <b>${clock(me.finishedAt)}</b>, place ${rank.indexOf(me) + 1} of ${rank.length}`
           : `${me.tack > 0 ? 'Port' : 'Starboard'} ${me.mode === 'up' ? 'tack' : me.mode === 'down' ? 'gybe' : 'reach'} · <b>${(me.sog ?? 0).toFixed(1)} kn</b><br>
-             Wind ${Math.round(me.wind.kn)} kn${me.mode === 'reach' ? '' : `, ${shift}`}<br>Next: ${esc(nextName(me))}, ${Math.round(me.dist * 1852)} m
+             Wind ${Math.round(me.wind.kn)} kn${me.mode === 'reach' ? '' : `, ${shift}`}${down ? ` · wind angle ${Math.round(me.twa)}°` : ''}<br>Next: ${esc(nextName(me))}, ${Math.round(me.dist * 1852)} m
              ${me.shadowLoss > 0.08 ? `<br><span class="sim-header">Bad air: ${Math.round(me.shadowLoss * 100)}% less wind — tack for clear air?</span>` : ''}
              ${me.hint === 'layline' ? `<br><span class="sim-lift">On the layline — ${me.mode === 'down' ? 'gybe' : 'tack'} now!</span>` : me.hint === 'past' ? `<br><span class="sim-header">Past the layline — ${me.mode === 'down' ? 'gybe' : 'tack'}!</span>` : ''}`;
     }
@@ -1033,6 +1120,9 @@ export function initSim({ map, store, toast, race, stories }) {
           return !seen;
         },
       });
+      if (mySteer && performance.now() > mySteer.until) mySteer = null;
+      const meB = mySteer && sim.boats.find((b) => b.id === me);
+      if (meB) meB.steer = mySteer.d;
       for (const b of sim.boats) {
         const w = was.get(b.id);
         if (!w) continue;
@@ -1051,12 +1141,13 @@ export function initSim({ map, store, toast, race, stories }) {
       } else if (!playing && !online.held) play();
     },
     /** A player pressed TACK/GYBE or GO (host: it counts; guest: show it on this copy). */
-    command(id, a) {
+    command(id, a, d) {
       if (!sim || !online || (online.role === 'guest' && id === myId())) return;
       const b = sim.boats.find((x) => x.id === id);
       if (!b || b.strategy !== 'user') return;
       if (a === 'go') sim.go(id);
       else if (a === 'tack') sim.tack(id);
+      else if (a === 'steer') sim.steer(id, Number(d));
       else if (a === 'auto') b.autoLayline = b.go = true; // the player left: sail their boat home
     },
     /** Pause or run this phone's copy (host's pause, the countdown, the host's phone asleep). */
