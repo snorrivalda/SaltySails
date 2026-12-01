@@ -3,6 +3,9 @@
 //   sw           SW Iceland (Faxaflói – Reykjanes – south coast – Vestmannaeyjar)
 //   breidafjordur  Breiðafjörður with its islands, in detail
 //   reykjavik    Reykjavík, Engey, Viðey and Skerjafjörður, in fine detail
+//   kollafjordur Kollafjörður under Esja, Viðey to Kjalarnes, in fine detail
+//   hafnarfjordur Hafnarfjörður and Álftanes, in fine detail
+//   eyjafjordur  Eyjafjörður from Akureyri out to Hrísey, in detail
 //
 //   NODE_USE_ENV_PROXY=1 node tools/make_coast.mjs [region ...]
 //
@@ -17,6 +20,9 @@ const REGIONS = {
   sw: { bbox: { s: 63.25, n: 64.3, w: -23.3, e: -19.6 }, z: 10, tol: 0.0009, minArea: 40, out: 'sw-coast.json' },
   breidafjordur: { bbox: { s: 64.95, n: 65.62, w: -23.95, e: -22.0 }, z: 12, tol: 0.0004, minArea: 600, out: 'coast-breidafjordur.json' },
   reykjavik: { bbox: { s: 64.07, n: 64.22, w: -22.12, e: -21.78 }, z: 13, tol: 0.00012, minArea: 400, out: 'coast-reykjavik.json' },
+  kollafjordur: { bbox: { s: 64.12, n: 64.3, w: -22.0, e: -21.6 }, z: 13, tol: 0.00012, minArea: 400, out: 'coast-kollafjordur.json' },
+  hafnarfjordur: { bbox: { s: 64.02, n: 64.12, w: -22.15, e: -21.88 }, z: 13, tol: 0.00012, minArea: 400, out: 'coast-hafnarfjordur.json' },
+  eyjafjordur: { bbox: { s: 65.6, n: 66.1, w: -18.6, e: -17.85 }, z: 12, tol: 0.0003, minArea: 500, out: 'coast-eyjafjordur.json' },
 };
 const pm = new PMTiles(SRC);
 for (const name of process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(REGIONS)) await extract(name, REGIONS[name]);

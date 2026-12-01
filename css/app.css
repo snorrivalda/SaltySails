@@ -928,3 +928,7 @@ body.sim-online #sim-tack { min-width: 140px; font-size: 22px; }
 :root[data-night='1'] .net-banner { background: var(--accent); }
 :root[data-night='1'] .net-count { background: rgba(0, 0, 0, 0.9); color: var(--accent); }
 .net-results tr.sim-me td { background: rgba(255, 0, 110, 0.18); }
+
+/* ---------- simulator: local waters ---------- */
+.sim-local { background: var(--panel-2); border-left: 3px solid var(--accent); border-radius: 8px; padding: 6px 10px; }
+.sim-local button { margin-top: 6px; display: block; }

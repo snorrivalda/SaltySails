@@ -28,6 +28,10 @@ export const REGIONS = {
   sw: 'data/sw-coast.json',
   breidafjordur: 'data/coast-breidafjordur.json',
   reykjavik: 'data/coast-reykjavik.json',
+  // detailed coastlines for the simulator's local waters (local-waters.js)
+  kollafjordur: 'data/coast-kollafjordur.json',
+  hafnarfjordur: 'data/coast-hafnarfjordur.json',
+  eyjafjordur: 'data/coast-eyjafjordur.json',
 };
 
 // ---------------------------------------------------------------------------

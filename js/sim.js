@@ -11,6 +11,7 @@
 // upwind and the gybing angle downwind, so the same rules work on runs.
 
 import { angleDiff, pointOf, GATES, finishLine } from './race.js';
+import { LOCAL_SCENARIOS, toLocalScenario, channelWind, hillGusts } from './local-waters.js';
 
 const rad = (d) => (d * Math.PI) / 180;
 const deg = (r) => (r * 180) / Math.PI;
@@ -335,6 +336,10 @@ export const SCENARIOS = [
   },
 ];
 
+// Local waters (local-waters.js): typical days in Skerjafjörður, Kollafjörður,
+// Hafnarfjörður and Akureyri, simulated from the place (coast, fjords, mountains).
+SCENARIOS.push(...LOCAL_SCENARIOS);
+
 // ---------------------------------------------------------------------------
 // Simulation
 // ---------------------------------------------------------------------------
@@ -379,20 +384,25 @@ export const CURRENT_PRESETS = {
 };
 
 export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true, current = null, you = null, others = null, isLand: landFn = null, inshore = 0 }) {
+  // Local waters: the situation turned to this course, and the area's fjords and hills.
+  let base = scenario;
+  let feats = null;
+  if (scenario.local) ({ scenario: base, features: feats } = toLocalScenario(scenario, geom.frame));
   // An added current replaces the lesson's own: { preset: 'foul'|'fair'|'left'|'right', kn, sideKn }.
   const sc0 =
     current && CURRENT_PRESETS[current.preset]
-      ? { ...scenario, current: { set: CURRENT_PRESETS[current.preset].set, kn: current.kn, sideKn: current.sideKn || 0, turnMin: null } }
+      ? { ...base, current: { set: CURRENT_PRESETS[current.preset].set, kn: current.kn, sideKn: current.sideKn || 0, turnMin: null } }
       : current && current.preset === 'none'
-        ? { ...scenario, current: null }
-        : scenario;
+        ? { ...base, current: null }
+        : base;
   const W = geom.W;
   const look = Math.min(1, W / 0.25); // how far boats look around for wind/current, scaled to small courses
   // Inshore effects (0 = off, 0.5 = normal, 1 = strong): on a small course close to
   // land the wind is far more uneven than out in open water — bigger shifts, more
   // difference across the course, small puffs and holes, and the shore itself.
-  const ins = clamp(Number(inshore) || 0, 0, 1);
-  const sc = ins ? amplify(sc0, ins) : sc0;
+  // (a local situation has its own: it is the place, not a lesson made inshore)
+  const ins = clamp(Number(base.local ? base.local.inshore : inshore) || 0, 0, 1);
+  const sc = ins && !base.local ? amplify(sc0, ins) : ins ? { ...sc0, inshore: ins } : sc0;
   const rnd = mulberry32(sc.seed ?? 1);
 
   // ------------------------------------------------------------ land grid
@@ -433,19 +443,45 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
       });
     }
   }
+  // Local waters: gusts falling off the hills upwind and racing across the water.
+  if (feats)
+    puffs.push(
+      ...hillGusts(feats.hills, {
+        dir: sc.wind.dir,
+        kn: sc.wind.kn,
+        centre: { u: (geom.uMin + geom.uMax) / 2, v: 0 },
+        extent: (geom.uMax - geom.uMin) / 2 + W,
+        rnd: mulberry32((sc.seed ?? 1) * 104729 + 11),
+      }),
+    );
   const puffRate = (sc.wind.kn * 0.9) / 60; // NM per minute, drifting down the course
 
   function puffAt(p, t) {
+    if (p.src) {
+      // a gust off a hill: from the hill's foot downwind, weakening as it goes
+      const s = (((p.s0 + p.speed * t) % p.len) + p.len) % p.len;
+      return { u: p.src.u + p.way.u * s, v: p.src.v + p.way.v * s, r: p.r * (1 + 0.4 * (s / p.len)), kn: p.kn * Math.exp(-s / p.decay), deg: p.deg, fan: 0 };
+    }
     const L = area.uMax - area.uMin;
     const travelled = area.uMax - p.u0 + puffRate * t;
     return { u: area.uMax - (((travelled % L) + L) % L), v: p.v, r: p.r, kn: p.kn, deg: p.deg, fan: p.fan };
   }
 
-  /** Sea-breeze front position across the course (v), or null before it starts. */
+  /**
+   * Sea breeze: it comes in from one direction (`side` ±1 = from the right/left of
+   * the course, or `ang` = the direction it comes from, in the frame) and its front
+   * crosses the course. frontAt: how far the front is from the middle of the
+   * course, measured towards where the breeze comes from; null before it starts.
+   */
+  const uMid = (geom.uMin + geom.uMax) / 2;
+  const B = sc.wind.breeze;
+  const bReach = (B?.reach ?? 1.6) * W;
+  const bU = B?.ang != null ? Math.cos(rad(B.ang)) : 0;
+  const bV = B?.ang != null ? Math.sin(rad(B.ang)) : B?.side ?? 0;
+  const towardBreeze = (u, v) => (B?.ang != null ? (u - uMid) * bU + v * bV : v * bV);
   function frontAt(t) {
-    const b = sc.wind.breeze;
-    if (!b || t < b.startMin) return null;
-    return b.side * 1.6 * W - b.side * 3.2 * W * clamp((t - b.startMin) / b.crossMin, 0, 1);
+    if (!B || t < B.startMin) return null;
+    return bReach - 2 * bReach * clamp((t - B.startMin) / B.crossMin, 0, 1);
   }
 
   function windAt(u, v, t) {
@@ -494,7 +530,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     const front = frontAt(t);
     if (front != null) {
       const b = w.breeze;
-      const f = smooth(0.5 + ((v - front) * b.side) / 0.25);
+      const f = smooth(0.5 + (towardBreeze(u, v) - front) / 0.25);
       if (f > 0) {
         // Blend as vectors: where the two winds meet they partly cancel (the calm zone).
         const x = (1 - f) * kn * Math.sin(rad(dir)) + f * b.kn * Math.sin(rad(b.deg));
@@ -503,6 +539,7 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
         dir = deg(Math.atan2(x, y));
       }
     }
+    if (feats?.channels.length) ({ dir, kn } = channelWind(feats.channels, u, v, t, dir, kn));
     if (land && ins) ({ dir, kn } = landEffect(u, v, t, dir, kn));
     return { dir, kn };
   }
@@ -548,6 +585,11 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     if (!c || !(c.kn || c.sideKn)) return { set: 0, kn: 0 };
     let k = Math.max(0, c.kn + (c.sideKn || 0) * clamp(v / W, -1.5, 1.5));
     if (c.turnMin != null) k *= clamp((c.turnMin - t) / 8, -1, 1); // slack, then the other way
+    if (c.shore && land) {
+      // a tidal stream runs weaker close to the shore
+      const sh = land.shore(u, v);
+      if (sh) k *= clamp(0.25 + sh.d / 0.15, 0.25, 1);
+    }
     return { set: c.set, kn: k };
   }
 
@@ -558,7 +600,19 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     boat,
     shadow: shadowOn,
     puffs: () => puffs.map((p) => puffAt(p, sim.t)),
-    front: () => frontAt(sim.t),
+    /** Sea-breeze front: for a breeze from the side, its position across the course (v). */
+    front: () => {
+      const f = frontAt(sim.t);
+      return f == null ? null : B?.ang != null ? f : f * bV;
+    },
+    /** Sea-breeze front as a line across the race area ({ a, b } in the frame), or null. */
+    frontLine: () => {
+      const f = frontAt(sim.t);
+      if (f == null) return null;
+      const c = { u: uMid + bU * f, v: bV * f };
+      const half = (geom.uMax - geom.uMin) / 2 + 0.5;
+      return { a: { u: c.u - bV * half, v: c.v + bU * half }, b: { u: c.u + bV * half, v: c.v - bU * half } };
+    },
     windAt,
     currentAt,
     inshore: ins,

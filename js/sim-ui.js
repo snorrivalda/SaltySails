@@ -5,14 +5,20 @@ import { createSim, courseGeometry, SCENARIOS, STRATEGIES, RACE_FLEET, recoverSe
 import { BOAT_PRESETS } from './race.js';
 import { createFlowLayer } from './flow-layer.js';
 import { makeCoast, REGIONS } from './story.js';
+import { AREAS, areaAt } from './local-waters.js';
+import { destination } from './geo.js';
 
 // Coastlines we have (the Stories' regions), most detailed first: boats in the
 // simulator tack and gybe off the shore when the course is in these waters.
-const COAST_ORDER = ['reykjavik', 'breidafjordur', 'sw'];
+// (the first whose box holds the whole race area; else the first that holds its middle)
+const COAST_ORDER = ['kollafjordur', 'reykjavik', 'hafnarfjordur', 'eyjafjordur', 'breidafjordur', 'sw'];
 // Skerjafjörður and Fossvogur: small, sheltered water where the shore shapes the wind
 const INSHORE_STRONG = { s: 64.095, n: 64.135, w: -22.06, e: -21.88 };
 const COAST_BBOX = {
   reykjavik: { s: 64.07, n: 64.22, w: -22.12, e: -21.78 },
+  kollafjordur: { s: 64.12, n: 64.3, w: -22.0, e: -21.6 },
+  hafnarfjordur: { s: 64.02, n: 64.12, w: -22.15, e: -21.88 },
+  eyjafjordur: { s: 65.6, n: 66.1, w: -18.6, e: -17.85 },
   breidafjordur: { s: 64.95, n: 65.62, w: -23.95, e: -22 },
   sw: { s: 63.25, n: 64.3, w: -23.3, e: -19.6 },
 };
@@ -68,7 +74,15 @@ export function initSim({ map, store, toast, race, stories }) {
   $('sim-board').addEventListener('click', onEye);
 
   // ------------------------------------------------------------------ controls
-  for (const sc of SCENARIOS) $('sim-scenario').add(new Option(sc.title, sc.id));
+  {
+    const groups = [['Lessons', SCENARIOS.filter((sc) => !sc.area)], ...Object.entries(AREAS).map(([id, a]) => [`Local waters — ${a.name}`, SCENARIOS.filter((sc) => sc.area === id)])];
+    for (const [label, list] of groups) {
+      const g = document.createElement('optgroup');
+      g.label = label;
+      for (const sc of list) g.append(new Option(sc.title, sc.id));
+      $('sim-scenario').append(g);
+    }
+  }
   $('sim-scenario').value = store.get('simScenario', 'shifty');
   for (const [k, p] of Object.entries(BOAT_PRESETS)) $('sim-boat').add(new Option(p.label, k));
   $('sim-boat').value = store.get('simBoat', 'dinghy');
@@ -177,7 +191,7 @@ export function initSim({ map, store, toast, race, stories }) {
 
   function describe() {
     const sc = SCENARIOS.find((s) => s.id === $('sim-scenario').value) ?? SCENARIOS[0];
-    $('sim-intro').innerHTML = `<p>${esc(sc.intro)}</p><p class="sim-watch"><b>Watch for:</b> ${esc(sc.watch)}</p>`;
+    $('sim-intro').innerHTML = `${localNote(sc)}<p>${esc(sc.intro)}</p><p class="sim-watch"><b>Watch for:</b> ${esc(sc.watch)}</p>`;
     $('sim-custom').hidden = !sc.custom;
     if (fleetBox.dataset.sc !== sc.id) {
       fillFleet(sc);
@@ -185,6 +199,31 @@ export function initSim({ map, store, toast, race, stories }) {
     }
     return sc;
   }
+
+  /** Local waters: where it is, and a button to lay a course there for this wind. */
+  function localNote(sc) {
+    if (!sc.local) return '';
+    const a = AREAS[sc.area];
+    const c = race.getCourse();
+    const g = c ? courseGeometry(c) : null;
+    const here = g && areaAt(g.frame.toLatLon({ u: (g.uMin + g.uMax) / 2, v: 0 })) === sc.area;
+    return `<p class="sim-local">📍 <b>${esc(a.name)}</b> — ${
+      here
+        ? 'your course is here: the coast, the fjords and the hills shape the wind.'
+        : 'your course is somewhere else, so you only get this wind, not the place. Lay a course here to sail it with the shore, the fjords and the hills.'
+    } <button type="button" class="sim-lay-local">${here ? 'Lay the course again, to this wind' : `Lay a course in ${esc(a.short)}`}</button></p>`;
+  }
+  $('sim-intro').addEventListener('click', (e) => {
+    if (!e.target.closest('.sim-lay-local')) return;
+    if (online) return toast('Online race on: the course is the host’s');
+    const sc = SCENARIOS.find((s) => s.id === $('sim-scenario').value);
+    if (!sc?.local) return;
+    // the course's middle on the area's spot: the start line half a beat downwind of it
+    race.createTrainingCourse(destination(AREAS[sc.area].spot, sc.local.lay + 180, 0.1), sc.local.lay);
+    reset();
+    fit();
+    toast(`Course laid in ${AREAS[sc.area].short}, to the ${Math.round(sc.local.lay)}° wind`);
+  });
 
   $('sim-scenario').addEventListener('change', () => {
     store.set('simScenario', $('sim-scenario').value);
@@ -374,10 +413,13 @@ export function initSim({ map, store, toast, race, stories }) {
   let warnedShore = null;
   function coastFor(g) {
     const p = g.frame.toLatLon({ u: (g.uMin + g.uMax) / 2, v: 0 });
-    const region = COAST_ORDER.find((r) => {
+    const inBox = (r, m) => {
       const b = COAST_BBOX[r];
-      return p.lat > b.s && p.lat < b.n && p.lon > b.w && p.lon < b.e;
-    });
+      const mLon = m / Math.cos((p.lat * Math.PI) / 180);
+      return p.lat - m > b.s && p.lat + m < b.n && p.lon - mLon > b.w && p.lon + mLon < b.e;
+    };
+    // the race area reaches about 0.9 NM from its middle
+    const region = COAST_ORDER.find((r) => inBox(r, 0.015)) ?? COAST_ORDER.find((r) => inBox(r, 0));
     if (!region) return null;
     const c = coasts.get(region);
     if (c === undefined) {
@@ -432,6 +474,8 @@ export function initSim({ map, store, toast, race, stories }) {
     sim = cfg
       ? createSim({ scenario: sc, geom, boat: BOAT_PRESETS[cfg.boat] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: cfg.shadow, current: cfg.current, others: cfg.others, isLand, inshore: cfg.inshore })
       : createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked, current: addedCurrent(), you: yourBoat(), others: othersSettings(), isLand, inshore: inshoreFor(geom, coast) });
+    if (sc.local)
+      $('sim-inshore-note').textContent = `${AREAS[sc.area].short}: the shore effects are this place's own (${Math.round(sc.local.inshore * 100)}%) — the Inshore setting is for the lessons.`;
     buildView();
     flow.reset();
     draw(true);
@@ -555,8 +599,8 @@ export function initSim({ map, store, toast, race, stories }) {
       view.puffs[i].setRadius(p.r * 1852);
     }
     if (view.front) {
-      const f = sim.front();
-      view.front.setLatLngs(f == null ? [] : [toLL({ u: geom.uMin - 0.5, v: f }), toLL({ u: geom.uMax + 0.5, v: f })]);
+      const f = sim.frontLine();
+      view.front.setLatLngs(f == null ? [] : [toLL(f.a), toLL(f.b)]);
     }
     flow.changed(); // particles follow the wind and current of this moment
     if (force || now - lastBoard > 400) {
