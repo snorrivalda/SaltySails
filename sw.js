@@ -1,6 +1,6 @@
 // SaltySails service worker: app shell is precached so the app opens with no
 // signal; chart tiles you have viewed are cached so they keep working offline.
-const VERSION = 'v39';
+const VERSION = 'v40';
 const SHELL = `saltysails-shell-${VERSION}`;
 const TILES = 'saltysails-tiles';
 const WX = 'saltysails-weather';
@@ -35,11 +35,18 @@ const SHELL_FILES = [
   'js/play/app.js',
   'js/play/course.js',
   'js/play/online.js',
+  'js/play/net-core.js',
+  'js/local-waters.js',
   'vendor/supabase/supabase.js',
   'vendor/pmtiles-vt.js',
   'data/tides-2026.json',
   'data/depth-labels.json',
   'data/sw-coast.json',
+  // simulator coastlines: Skerjafjörður, Kollafjörður, Hafnarfjörður, Eyjafjörður
+  'data/coast-reykjavik.json',
+  'data/coast-kollafjordur.json',
+  'data/coast-hafnarfjordur.json',
+  'data/coast-eyjafjordur.json',
   'manifest.webmanifest',
   'icons/icon.svg',
   'icons/icon-192.png',
