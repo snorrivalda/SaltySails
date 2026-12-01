@@ -19,8 +19,6 @@ import { initWeather, pointForecast } from './weather-ui.js';
 import { initWarnings } from './warnings-ui.js';
 import { initAis } from './ais-ui.js';
 import { initRace } from './race-ui.js';
-import { initSim } from './sim-ui.js';
-import { initStories } from './story-ui.js';
 
 // ---------------------------------------------------------------------------
 // Persistence (localStorage can be unavailable; never let that break the app)
@@ -192,9 +190,6 @@ const race = initRace({
 });
 overlays['Race course'] = race.layer;
 
-// Tactics & weather simulator for teaching, on the Race-tab course.
-const stories = initStories({ map, store, race });
-const sim = initSim({ map, store, toast: (...a) => toast(...a), race, stories });
 
 L.control.layers(baseLayers, overlays, { position: 'topright' }).addTo(map);
 L.control.scale({ imperial: false, metric: true, position: 'bottomleft' }).addTo(map);
@@ -306,6 +301,8 @@ setNight(store.get('night', false));
 // Tabs / sheet
 // ---------------------------------------------------------------------------
 function selectTab(name) {
+  // (the simulator moved to SaltySails Play: fall back to Nav for an old saved tab)
+  if (!document.querySelector(`.panel[data-panel="${name}"]`)) name = 'nav';
   document.querySelectorAll('#tabs [role="tab"]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
   document.querySelectorAll('.panel').forEach((p) => (p.hidden = p.dataset.panel !== name));
   document.body.classList.remove('sheet-collapsed');
@@ -319,7 +316,6 @@ function selectTab(name) {
   if (name === 'weather') weather.renderForecast();
   if (name === 'ais') ais.render();
   if (name === 'race') race.render();
-  sim.setActive(name === 'sim');
   setTimeout(() => map.invalidateSize(), 50);
 }
 document.querySelectorAll('#tabs [role="tab"]').forEach((b) => b.addEventListener('click', () => selectTab(b.dataset.tab)));

@@ -1,6 +1,6 @@
 // SaltySails service worker: app shell is precached so the app opens with no
 // signal; chart tiles you have viewed are cached so they keep working offline.
-const VERSION = 'v38';
+const VERSION = 'v39';
 const SHELL = `saltysails-shell-${VERSION}`;
 const TILES = 'saltysails-tiles';
 const WX = 'saltysails-weather';
@@ -28,6 +28,14 @@ const SHELL_FILES = [
   'js/story.js',
   'js/story-ui.js',
   'js/vg-waves.js',
+  'js/basemap.js',
+  'play/',
+  'play/index.html',
+  'play/manifest.webmanifest',
+  'js/play/app.js',
+  'js/play/course.js',
+  'js/play/online.js',
+  'vendor/supabase/supabase.js',
   'vendor/pmtiles-vt.js',
   'data/tides-2026.json',
   'data/depth-labels.json',

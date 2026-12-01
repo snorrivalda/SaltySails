@@ -7,6 +7,10 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>SaltySails</title>
+  <script>
+    // SaltySails Play has its own address (saltysails-play…): open the game there.
+    if (/^saltysails-play\b/.test(location.hostname)) location.replace('/play/' + location.hash);
+  </script>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -29,30 +33,6 @@
   <div id="ais-alarm" class="ais-alarm" role="alert" hidden></div>
 
   <main id="map" aria-label="Chart"></main>
-
-  <!-- Simulator playback, on the map so it works with the panel collapsed -->
-  <div id="sim-bar" class="sim-bar" hidden>
-    <div id="sim-bar-lessons" class="sim-bar-row">
-      <button id="sim-play" class="primary">▶ Start</button>
-      <button id="sim-reset" title="Start the lesson again">⟲</button>
-      <button id="sim-skip" title="Sail the computer boats to the finish now">⏭</button>
-      <select id="sim-speed" aria-label="Speed">
-        <option value="1">×1</option><option value="5">×5</option><option value="10">×10</option><option value="20">×20</option><option value="60">×60</option>
-      </select>
-      <span id="sim-clock" class="sim-clock">0:00</span>
-      <button id="sim-tack" class="sim-tack" hidden>TACK</button>
-      <div id="sim-speedkey" class="sim-speedkey" hidden></div>
-    </div>
-    <div id="sim-bar-stories" class="sim-bar-row" hidden>
-      <button id="st-play" class="primary">▶ Play</button>
-      <button id="st-restart" title="Back to the start">⏮</button>
-      <select id="st-speed" aria-label="Speed">
-        <option value="600">10 min/s</option><option value="1800">30 min/s</option><option value="3600">1 h/s</option><option value="10800">3 h/s</option>
-      </select>
-      <span id="st-clock" class="sim-clock"></span>
-      <input id="st-time" type="range" min="0" max="0" value="0" aria-label="Time in the story">
-    </div>
-  </div>
 
   <div id="map-controls">
     <button id="follow" class="fab" title="Follow own ship" aria-pressed="true">⌖</button>
@@ -81,7 +61,6 @@
     <nav id="tabs" role="tablist">
       <button role="tab" data-tab="nav" aria-selected="true">Nav</button>
       <button role="tab" data-tab="race">Race</button>
-      <button role="tab" data-tab="sim">Sim</button>
       <button role="tab" data-tab="tide">Tide</button>
       <button role="tab" data-tab="weather">Weather</button>
       <button role="tab" data-tab="ais">AIS <span id="ais-count" class="tab-count"></span></button>
@@ -240,6 +219,8 @@
         </div>
       </div>
 
+      <p class="small play-promo">🎮 Practise tactics, play the lessons and the stories from Icelandic waters, or race friends online in <a href="/play/" target="_blank" rel="noopener"><b>SaltySails Play</b></a> — the courses you lay here can be used there too.</p>
+
       <h3>Start timer</h3>
       <div id="rc-countdown" class="rc-countdown">—:—</div>
       <div class="row">
@@ -263,109 +244,6 @@
         </div>
         <p class="muted small">Target angles and speeds for today's wind. Leg times, laylines and the start-line gain in boat lengths use these.</p>
       </details>
-    </div>
-
-    <!-- SIM -->
-    <div class="panel" data-panel="sim" hidden>
-      <div class="seg" role="group" aria-label="Simulator mode">
-        <button id="sim-mode-lessons" aria-pressed="true">Lessons</button>
-        <button id="sim-mode-stories" aria-pressed="false">Stories from Icelandic waters</button>
-      </div>
-      <div id="sim-lessons">
-        <label>Lesson <select id="sim-scenario"></select></label>
-        <div id="sim-intro" class="sim-intro"></div>
-        <details id="sim-custom" hidden open>
-          <summary>Wind &amp; current</summary>
-          <div class="form-grid">
-            <label>Wind kn <input id="sim-c-kn" type="number" min="1" max="30" step="1"></label>
-            <label>Swings ±° <input id="sim-c-amp" type="number" min="0" max="30" step="1"></label>
-            <label>Swing every min <input id="sim-c-period" type="number" min="2" max="30" step="1"></label>
-            <label>Veers over race ° <input id="sim-c-trend" type="number" min="-60" max="60" step="5" title="Negative = backs"></label>
-            <label>Extra wind on right kn <input id="sim-c-side" type="number" min="-8" max="8" step="0.5" title="Negative = more on the left"></label>
-            <label>Gusts (number) <input id="sim-c-puffs" type="number" min="0" max="30" step="1"></label>
-            <label>Gust strength kn <input id="sim-c-puffkn" type="number" min="0" max="15" step="1"></label>
-            <label>Gust shift ° <input id="sim-c-puffdeg" type="number" min="-30" max="30" step="1"></label>
-            <label>Foul current kn <input id="sim-c-cur" type="number" min="0" max="3" step="0.1"></label>
-            <label>Extra current on right kn <input id="sim-c-curside" type="number" min="-2" max="2" step="0.1"></label>
-            <label>Tide turns at min <input id="sim-c-turn" type="number" min="1" max="120" step="1" placeholder="never"></label>
-          </div>
-        </details>
-        <div class="form-grid sim-current">
-          <label>Current
-            <select id="sim-current">
-              <option value="lesson">As in the lesson</option>
-              <option value="none">None</option>
-              <option value="foul">Against you upwind (foul)</option>
-              <option value="fair">With you upwind (fair)</option>
-              <option value="left">Across, from the left</option>
-              <option value="right">Across, from the right</option>
-            </select></label>
-          <label>Strength kn <input id="sim-cur-kn" type="number" min="0.1" max="3" step="0.1" value="0.8"></label>
-          <label>Stronger on
-            <select id="sim-cur-side">
-              <option value="even">Even across the course</option>
-              <option value="left">The left side</option>
-              <option value="right">The right side</option>
-            </select></label>
-        </div>
-        <div class="form-grid">
-          <label>Inshore effects
-            <select id="sim-inshore">
-              <option value="auto">Auto (by where the course is)</option>
-              <option value="0">Off — open water</option>
-              <option value="0.5">Normal</option>
-              <option value="1">Strong — small course close to land</option>
-            </select></label>
-        </div>
-        <p id="sim-inshore-note" class="muted small"></p>
-        <div id="sim-nocourse" hidden>
-          <p>The simulator sails on the course from the Race tab. There is no course yet.</p>
-          <button id="sim-lay" class="primary">Lay a training course at the chart centre</button>
-        </div>
-        <div id="sim-main">
-          <div id="sim-you" class="sim-you" hidden>
-            <div id="sim-you-info" class="small"></div>
-          </div>
-          <p class="sim-key small">Wind kn
-            <span style="background:#b8c7d6">&lt;4</span><span style="background:#8ecae6">4–7</span><span style="background:#52b788">7–10</span><span style="background:#ffd166">10–13</span><span style="background:#f8961e">13–17</span><span style="background:#e63946">17+</span>
-            · arrows point where the wind blows · dark patches = gusts · pale patches = holes · blue arrows = current · white dashes = sea-breeze front · grey cones = wind shadow · 💨 = in bad air · 🐢 = still getting back up to speed after a tack or gybe</p>
-          <div id="sim-board"></div>
-          <div id="sim-debrief" class="sim-debrief" hidden></div>
-        </div>
-        <details>
-          <summary>Fleet &amp; boat</summary>
-          <label>Boat <select id="sim-boat"></select></label>
-        <div class="form-grid sim-yourboat">
-          <label>Your tack efficiency <span id="sim-eff-val" class="muted"></span>
-            <input id="sim-eff" type="range" min="0" max="100" step="5" value="50"></label>
-          <label>Your gybe efficiency <span id="sim-geff-val" class="muted"></span>
-            <input id="sim-geff" type="range" min="0" max="100" step="5" value="50"></label>
-          <label><span id="sim-hoist-label">Bear away &amp; ease sheets</span> (s)
-            <input id="sim-hoist" type="number" min="0" max="30" step="1"></label>
-          <label>Computer boats' tack efficiency <span id="sim-oeff-val" class="muted"></span>
-            <input id="sim-oeff" type="range" min="0" max="100" step="5" value="50"></label>
-          <label>Computer boats' gybe efficiency <span id="sim-ogeff-val" class="muted"></span>
-            <input id="sim-ogeff" type="range" min="0" max="100" step="5" value="50"></label>
-        </div>
-        <label class="check"><input type="checkbox" id="sim-autolay"> <span><b>Tack on the laylines for me</b> — your boat tacks (or gybes) by itself when it can lay the mark, instead of sailing past until you press TACK.</span></label>
-        <p class="muted small">Tack and gybe efficiency — for your boat and, separately, for all the computer boats: how well the tack (or gybe) is sailed — how much speed is kept through it, how quickly it's done, and how long it then takes to get back on the right course and up to full speed. 50% is normal club sailing; below that the boat sails off course and slow for longer after each tack, up to about 5 minutes at 0% (a beginner who stalls the boat and bears away too far). The spinnaker / ease-sheets setting is how long your boat is slow after the windward mark while the spinnaker goes up (29er) or while you bear away and ease the sheets.</p>
-          <label class="check"><input type="checkbox" id="sim-speedtrails"> <span><b>Speed on the trails</b> — each boat's track coloured by its speed, red (slow) to blue (fast), over a faint band in the boat's own colour. Shows where boats lost speed: tacks, holes, the lee of the land, bad air.</span></label>
-          <label class="check"><input type="checkbox" id="sim-shadow"> <span><b>Wind shadow</b> — each boat takes wind from the boats close behind it (dark cones). Boats tack away to find clear air.</span></label>
-          <div id="sim-fleet" class="sim-fleet"></div>
-          <p class="muted small">A simple model for teaching, not a weather forecast: the wind and current are made up to show one effect at a time. Every boat in a race is the same type; only the decisions differ. Fast boats like the 29er need a longer course (about a 1 NM beat) for the shifts to matter. Tap 👁 in the leaderboard to hide a boat from the chart (it keeps racing). Space bar or T works the big button on a keyboard. Marks are rounded to port (the right-hand gate mark, 4s, to starboard). Near Reykjavík, in Breiðafjörður and along the south-west coast every boat — yours too — tacks or gybes off the shore by itself.</p>
-        </details>
-      </div>
-      <div id="sim-stories" hidden>
-        <label>Story <select id="st-story"></select></label>
-        <p id="st-intro" class="sim-intro"></p>
-        <div id="st-chapter" class="st-chapter"></div>
-        <div id="st-boats"></div>
-        <label class="check"><input type="checkbox" id="st-pause"> Pause at each chapter</label>
-        <p class="sim-key small">Turn the <b>Wind</b> and <b>Current</b> overlays on with the buttons on the chart. Wind kn
-          <span style="background:#b8c7d6">&lt;4</span><span style="background:#8ecae6">4–7</span><span style="background:#52b788">7–10</span><span style="background:#ffd166">10–13</span><span style="background:#f8961e">13–17</span><span style="background:#e63946">17+</span>
-          · arrows point where the wind blows · blue arrows = tidal stream, pointing where it sets, with its speed in kn · red = rough water in the röst · dashed lines = the two routes</p>
-        <p class="muted small">An illustrative model to tell the story, not a forecast or a tidal-stream atlas: the wind, the sólfarsvindur and the stream in Reykjanesröst are simplified, and the timing is made up. For real passages use the forecasts, the tide tables and the sailing directions. Coastline: Landmælingar Íslands (simplified).</p>
-      </div>
     </div>
 
     <!-- MARKS -->

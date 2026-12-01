@@ -1,10 +1,19 @@
 # SaltySails
 
-An offline-capable sailing and navigation web app for **Iceland**: official charts,
-tides, weather and wave forecasts, AIS, a **regatta planner** (courses, laylines,
-start line, start timer) and a **tactics & weather simulator** for teaching. It runs in
-any modern phone, tablet or laptop browser and can be installed to the home screen
-as an app (PWA). There is no build step.
+Two offline-capable sailing web apps for **Iceland**, in one repository with a shared
+engine. They run in any modern phone, tablet or laptop browser and can be installed
+to the home screen as apps (PWA). There is no build step.
+
+| App | Address | What it is |
+| --- | --- | --- |
+| **SaltySails** — racing & planning | `/` (saltysails.vercel.app) | Official charts, tides, weather and wave forecasts, AIS, and a **regatta planner** (courses, laylines, start line, start timer) |
+| **SaltySails Play** — tactics game & teaching | `/play/` (also its own address, saltysails-play…) | The **tactics & weather simulator**: lessons, stories from Icelandic waters, your own course, and **online races** — create a room or join one from the public lobby (or with a 4-letter code / link `…/play/#ABCD`) and every sailor steers their own boat. The host's phone runs the race and sends it to the others over Supabase Realtime (channels only, nothing stored). |
+
+Shared code: `js/sim.js` (simulator), `js/race.js` (course maths), `js/story.js`
+(stories, coastlines), `js/geo.js`, `js/flow-layer.js`, `js/basemap.js` (chart
+layers), `js/sim-ui.js` and `js/story-ui.js`. The game's own code is in `js/play/`
+and `play/`. Courses laid in the racing app can be used in the game (same site).
+The tables below describe both: the **Sim** rows are the game's *Sail* tab.
 
 **SAR mode** (Nav → Settings, or open the app with `?sar=1`) adds the search-and-rescue
 tools for rescue crews: IAMSAR search patterns, the drift/datum estimate and the
