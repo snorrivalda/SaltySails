@@ -1212,14 +1212,22 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
   const r4 = (x) => (typeof x === 'number' ? Math.round(x * 1e5) / 1e5 : x);
   /** The race now, compactly: { t, done, b: [[id, …SNAP_KEYS]] }. */
   sim.snapshot = () => ({ t: r4(sim.t), done: sim.done, b: sim.boats.map((b) => [b.id, ...SNAP_KEYS.map((k) => r4(b[k] ?? null))]) });
-  /** Show a snapshot from the host (this copy of the race isn't stepped). */
-  sim.applySnapshot = (snap) => {
+  /**
+   * Take the race from a host's snapshot (this copy keeps running between them).
+   * `keep(id, row)` can leave a boat as it is here (row: the snapshot's values for
+   * it) — e.g. your own boat while the host hasn't seen your last TACK yet.
+   */
+  sim.applySnapshot = (snap, { keep } = {}) => {
+    if (!snap || !Number.isFinite(snap.t) || !Array.isArray(snap.b)) return;
     sim.t = snap.t;
     sim.done = !!snap.done;
     for (const row of snap.b) {
+      if (!Array.isArray(row) || row.length !== SNAP_KEYS.length + 1) continue;
       const b = sim.boats.find((x) => x.id === row[0]);
-      if (!b) continue;
+      if (!b || !Number.isFinite(row[1]) || !Number.isFinite(row[2])) continue;
+      if (keep?.(b.id, Object.fromEntries(SNAP_KEYS.map((k, i) => [k, row[i + 1]])))) continue;
       SNAP_KEYS.forEach((k, i) => (b[k] = row[i + 1]));
+      if (b.finishedAt == null) b.pendingTack = false;
       b.wind = windAt(b.u, b.v, sim.t);
       b.avgDir += angleDiff(b.wind.dir, b.avgDir) * 0.05;
       const last = b.trail[b.trail.length - 1];

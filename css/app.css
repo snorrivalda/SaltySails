@@ -881,3 +881,50 @@ label.check[hidden] { display: none; }
 .sim-stats tr.me td { background: rgba(255, 0, 110, 0.3); }
 .sim-stats .sim-dot { width: 16px; height: 16px; font-size: 9px; }
 :root[data-night='1'] .sim-stats { background: rgba(0, 0, 0, 0.9); color: var(--text); }
+
+/* ---------- SaltySails Play: online races ---------- */
+.net-code { display: flex; align-items: center; gap: 10px; font-size: 18px; }
+.net-code b { font-size: 28px; letter-spacing: 4px; font-variant-numeric: tabular-nums; color: var(--accent); }
+/* lesson controls that don't apply in an online race */
+body.sim-online #sim-reset, body.sim-online #sim-skip, body.sim-online #sim-speed, body.sim-online-guest #sim-play { display: none; }
+body.sim-online #sim-tack { min-width: 140px; font-size: 22px; }
+/* your boat */
+.sim-me-ring {
+  position: absolute; width: 44px; height: 44px; transform: translate(-50%, -50%);
+  border: 3px solid #fff; border-radius: 50%; box-shadow: 0 0 0 2px #ff006e, 0 0 10px #ff006e;
+  animation: net-pulse 1.6s ease-in-out infinite; pointer-events: none;
+}
+.sim-me-tag {
+  position: absolute; transform: translate(-50%, 18px); background: #fff; color: #000;
+  font: 800 10px/14px system-ui, sans-serif; padding: 0 5px; border-radius: 7px; border: 1px solid #ff006e; pointer-events: none;
+}
+@keyframes net-pulse { 50% { transform: translate(-50%, -50%) scale(1.25); opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) { .sim-me-ring { animation: none; } }
+/* on the chart: status banner, countdown, results */
+#net-overlay {
+  position: fixed; left: 50%; top: calc(var(--top-h, 56px) + 8px); transform: translateX(-50%);
+  z-index: 1500; display: flex; flex-direction: column; align-items: center; gap: 8px;
+  width: min(440px, calc(100vw - 24px)); pointer-events: none;
+}
+#net-overlay > * { pointer-events: auto; }
+#net-overlay [hidden] { display: none; }
+.net-banner {
+  background: var(--accent); color: #000; font-weight: 700; padding: 8px 14px; border-radius: 12px;
+  text-align: center; box-shadow: 0 2px 8px #0006;
+}
+.net-count {
+  background: rgba(11, 34, 54, 0.88); color: #fff; font: 800 64px/1 system-ui, sans-serif; padding: 12px 28px 16px;
+  border-radius: 18px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.net-count small { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; opacity: 0.8; }
+.net-card {
+  background: var(--panel); color: var(--text); border-radius: 14px; padding: 10px 12px; width: 100%;
+  box-shadow: 0 4px 16px #0008; max-height: 60vh; overflow: auto;
+}
+.net-card h3 { margin: 2px 0 8px; }
+.net-card .row { margin-top: 10px; align-items: center; }
+.net-results { width: 100%; }
+.net-results td:first-child { text-align: right; padding-right: 6px; }
+:root[data-night='1'] .net-banner { background: var(--accent); }
+:root[data-night='1'] .net-count { background: rgba(0, 0, 0, 0.9); color: var(--accent); }
+.net-results tr.sim-me td { background: rgba(255, 0, 110, 0.18); }

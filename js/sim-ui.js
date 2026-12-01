@@ -42,6 +42,11 @@ export function initSim({ map, store, toast, race, stories }) {
   let simKey = '';
   // Online race (SaltySails Play): { role: 'host'|'guest', cfg, myId, send(cmd), onFrame(sim) }.
   let online = null;
+  // Guest: own TACK/GO not yet seen in the host's snapshots; display offsets that
+  // ease each boat from where this copy had it to where the host says it is.
+  let mine = null;
+  const smooth = new Map();
+  let lastSmooth = 0;
   const myId = () => online?.myId ?? 'user';
   const isMe = (b) => b.id === myId();
   const courseKey = (c) => (c ? `${c.id}:${c.twd}:${JSON.stringify(c.marks)}` : '');
@@ -98,13 +103,13 @@ export function initSim({ map, store, toast, race, stories }) {
   for (const id of ['sim-current', 'sim-cur-kn', 'sim-cur-side'])
     $(id).addEventListener('change', () => {
       store.set('simCurrent', { preset: $('sim-current').value, kn: Number($('sim-cur-kn').value) || 0.8, side: $('sim-cur-side').value });
-      reset();
+      changed();
     });
   addedCurrent();
   $('sim-inshore').value = store.get('simInshore', 'auto');
   $('sim-inshore').addEventListener('change', () => {
     store.set('simInshore', $('sim-inshore').value);
-    reset();
+    changed();
   });
   /**
    * How strong the inshore effects are for this course: chosen, or (Auto) strong in
@@ -134,7 +139,7 @@ export function initSim({ map, store, toast, race, stories }) {
   $('sim-shadow').checked = store.get('simShadow', true);
   $('sim-shadow').addEventListener('change', () => {
     store.set('simShadow', $('sim-shadow').checked);
-    reset();
+    changed();
   });
 
   const customFields = {
@@ -166,7 +171,7 @@ export function initSim({ map, store, toast, race, stories }) {
       setPath(custom, path, raw === '' ? (id === 'sim-c-turn' ? null : 0) : Number(raw));
       store.set('simCustomWind', custom.wind);
       store.set('simCustomCurrent', custom.current);
-      reset();
+      changed();
     });
   }
 
@@ -183,12 +188,12 @@ export function initSim({ map, store, toast, race, stories }) {
 
   $('sim-scenario').addEventListener('change', () => {
     store.set('simScenario', $('sim-scenario').value);
-    reset();
+    changed();
   });
   $('sim-boat').addEventListener('change', () => {
     store.set('simBoat', $('sim-boat').value);
     syncYourBoat(true);
-    reset();
+    changed();
   });
 
   // Your boat's tack efficiency and spinnaker-hoist / sheet-easing time.
@@ -244,14 +249,14 @@ export function initSim({ map, store, toast, race, stories }) {
     });
     $(id).addEventListener('change', () => {
       store.set('simOthers', others);
-      reset();
+      changed();
     });
   }
   $('sim-autolay').checked = !!you.autoLayline;
   $('sim-autolay').addEventListener('change', () => {
     you.autoLayline = $('sim-autolay').checked;
     store.set('simYou', you);
-    reset();
+    changed();
   });
   $('sim-eff').addEventListener('input', () => {
     you.tackEff = Number($('sim-eff').value);
@@ -259,7 +264,7 @@ export function initSim({ map, store, toast, race, stories }) {
   });
   $('sim-eff').addEventListener('change', () => {
     store.set('simYou', you);
-    reset();
+    changed();
   });
   $('sim-geff').addEventListener('input', () => {
     you.gybeEff = Number($('sim-geff').value);
@@ -267,12 +272,12 @@ export function initSim({ map, store, toast, race, stories }) {
   });
   $('sim-geff').addEventListener('change', () => {
     store.set('simYou', you);
-    reset();
+    changed();
   });
   $('sim-hoist').addEventListener('change', () => {
     you.hoist = { ...you.hoist, [$('sim-boat').value]: Number($('sim-hoist').value) };
     store.set('simYou', you);
-    reset();
+    changed();
   });
   syncYourBoat(true);
   fleetBox.addEventListener('change', (e) => {
@@ -280,18 +285,21 @@ export function initSim({ map, store, toast, race, stories }) {
     fleetOff = fleetOff.filter((x) => x !== id);
     if (!e.target.checked) fleetOff.push(id);
     store.set('simFleetOff', fleetOff);
-    reset();
+    changed();
   });
   $('sim-speed').value = String(store.get('simSpeed', 10));
   $('sim-speed').addEventListener('change', () => store.set('simSpeed', Number($('sim-speed').value)));
   $('sim-play').addEventListener('click', () => {
     if (online?.role === 'guest') return toast('The host starts and pauses an online race');
-    if (online?.role === 'host') online.setPaused?.(playing);
+    if (online?.role === 'host') {
+      online.held = playing;
+      online.setPaused?.(playing);
+    }
     playing ? pause() : play();
   });
   $('sim-reset').addEventListener('click', () => {
     if (online) return toast('Online race: leave it on the Online tab first');
-    reset();
+    changed();
   });
   $('sim-skip').addEventListener('click', () => {
     if (!sim || online) return;
@@ -303,8 +311,14 @@ export function initSim({ map, store, toast, race, stories }) {
   const userAction = () => {
     const me = sim?.boats.find(isMe);
     if (!me) return;
+    if (me.finishedAt != null) return;
     const action = me.leg === 0 && !me.go ? 'go' : 'tack';
-    if (online?.role === 'guest') online.send({ a: action }); // the host decides; act now on this copy too
+    if (online?.role === 'host') online.send({ a: action }); // so the other phones show it at once
+    if (online?.role === 'guest') {
+      // the host decides; act now on this copy too, and keep it until the host's snapshots show it
+      online.send({ a: action });
+      mine = { action, tacks: me.tacks, until: performance.now() + 2500 };
+    }
     if (action === 'go') sim.go(me.id);
     else sim.tack(me.id);
     if (!playing && !sim.done && !online) play();
@@ -313,7 +327,7 @@ export function initSim({ map, store, toast, race, stories }) {
   $('sim-lay').addEventListener('click', () => {
     const c = map.getCenter();
     race.createTrainingCourse({ lat: c.lat, lon: c.lng }, race.windDir?.() ?? (Number(document.getElementById('rc-twd')?.value) || 0));
-    reset();
+    changed();
     fit();
   });
   document.addEventListener('keydown', (e) => {
@@ -377,6 +391,12 @@ export function initSim({ map, store, toast, race, stories }) {
         .catch(() => coasts.delete(region));
     }
     return c ?? null;
+  }
+
+  /** A lesson setting changed: start the lesson again (not during an online race: its settings are the host's). */
+  function changed() {
+    if (online) return toast('Online race on: settings apply to the next lesson');
+    reset();
   }
 
   function reset() {
@@ -469,7 +489,11 @@ export function initSim({ map, store, toast, race, stories }) {
       const m = L.marker(toLL(b), {
         keyboard: false,
         zIndexOffset: isMe(b) ? 900 : b.strategy === 'user' ? 850 : 800,
-        icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="sim-boat" style="--c:${b.color}">${HULL}</div><span class="sim-bl" style="background:${b.color}">${esc(b.short)}</span>` }),
+        icon: L.divIcon({
+          className: '',
+          iconSize: [0, 0],
+          html: `${online && isMe(b) ? '<div class="sim-me-ring"></div><span class="sim-me-tag">YOU</span>' : ''}<div class="sim-boat" style="--c:${esc(b.color)}">${HULL}</div><span class="sim-bl" style="background:${esc(b.color)}">${esc(b.short)}</span>`,
+        }),
       })
         .bindTooltip(esc(b.label), { direction: 'top', offset: [0, -14] })
         .addTo(layer);
@@ -481,6 +505,8 @@ export function initSim({ map, store, toast, race, stories }) {
     if (!sim || !view) return;
     const now = performance.now();
     const axis = geom.frame.axis;
+    const ease = Math.exp(-Math.max(0, now - lastSmooth) / 350);
+    lastSmooth = now;
     // boats every frame (hidden ones stay in the race but off the chart)
     for (const b of sim.boats) {
       const v = view.boats.get(b.id);
@@ -495,9 +521,16 @@ export function initSim({ map, store, toast, race, stories }) {
         v.n = -1;
         continue;
       }
-      v.m.setLatLng(toLL(b));
+      const o = smooth.get(b.id);
+      if (o) {
+        o.du *= ease;
+        o.dv *= ease;
+        o.dh *= ease;
+        if (Math.hypot(o.du, o.dv) < 1e-6 && Math.abs(o.dh) < 0.2) smooth.delete(b.id);
+      }
+      v.m.setLatLng(toLL(o ? { u: b.u + o.du, v: b.v + o.dv } : b));
       const el = box?.querySelector('.sim-boat');
-      if (el) el.style.transform = `translate(-50%,-50%) rotate(${axis + b.heading}deg)`;
+      if (el) el.style.transform = `translate(-50%,-50%) rotate(${axis + b.heading + (o?.dh ?? 0)}deg)`;
       if (force || b.trail.length !== v.n) {
         const pts = [...b.trail, { u: b.u, v: b.v, s: b.sog }];
         v.trail.setLatLngs(pts.map(toLL));
@@ -617,7 +650,7 @@ export function initSim({ map, store, toast, race, stories }) {
           return `<p>${name(first)} won${gap ? `, ${Math.floor(gap / 60)} min ${gap % 60} s ahead of the last boat` : ''}. ${esc(first.tip)}</p>`;
         })()}
         <p>${esc(sim.scenario.lesson)}</p>${currentNote()}
-        <p class="muted small">Press Reset to sail it again — the wind does exactly the same, so you can try a different plan.</p>`;
+        ${online ? '' : '<p class="muted small">Press Reset to sail it again — the wind does exactly the same, so you can try a different plan.</p>'}`;
     }
   }
 
@@ -691,7 +724,7 @@ export function initSim({ map, store, toast, race, stories }) {
   /** The course was moved or changed on the chart: restart the lesson on it (keep the view). */
   let courseTimer = null;
   function onCourseChanged(course) {
-    if (!active || !course) return;
+    if (!active || !course || online) return;
     clearTimeout(courseTimer);
     courseTimer = setTimeout(() => {
       if (active && courseKey(race.getCourse()) !== simKey) reset();
@@ -814,45 +847,82 @@ export function initSim({ map, store, toast, race, stories }) {
         coastReady: !g || !!coast || !COAST_ORDER.some((r) => coasts.get(r) === null),
       };
     },
-    /** Start an online race on this phone: host (runs it) or guest (shows the host's race). */
+    /**
+     * Start an online race on this phone: host (runs it) or guest (runs a copy and
+     * follows the host's snapshots). `hold`: set it up but wait (the countdown).
+     */
     startOnline(o) {
       online = o;
+      mine = null;
+      smooth.clear();
       $('sim-scenario').value = o.cfg.scenarioId;
       $('sim-scenario').disabled = true;
+      // lesson controls that don't apply: guests can't pause or reset, nobody skips or changes speed
+      document.body.classList.add('sim-online', `sim-online-${o.role}`);
       reset();
       fit();
-      play(); // the host runs the race; guests run a copy between the host's snapshots
+      if (!o.hold) play();
     },
-    /** Guest: show the host's latest snapshot. */
+    /** Guest: take the host's latest snapshot, easing the boats there. */
     applySnapshot(snap) {
       if (!sim || online?.role !== 'guest') return;
-      sim.applySnapshot(snap);
+      const was = new Map(sim.boats.map((b) => [b.id, { u: b.u, v: b.v, h: b.heading }]));
+      const me = myId();
+      if (mine && performance.now() > mine.until) mine = null;
+      sim.applySnapshot(snap, {
+        keep: (id, row) => {
+          if (!mine || id !== me) return false;
+          const seen = mine.action === 'go' ? row.go : row.tacks > mine.tacks;
+          if (seen) mine = null;
+          return !seen;
+        },
+      });
+      for (const b of sim.boats) {
+        const w = was.get(b.id);
+        if (!w) continue;
+        const o = smooth.get(b.id) ?? { du: 0, dv: 0, dh: 0 };
+        const du = w.u + o.du - b.u;
+        const dv = w.v + o.dv - b.v;
+        // small corrections glide; big ones (a missed tack, a long gap) jump
+        if (Math.hypot(du, dv) < 0.03) smooth.set(b.id, { du, dv, dh: (((w.h + o.dh - b.heading) % 360) + 540) % 360 - 180 });
+        else smooth.delete(b.id);
+      }
       draw();
       if (snap.done) {
+        smooth.clear();
         pause();
         draw(true);
-      } else if (!playing) play();
+      } else if (!playing && !online.held) play();
     },
-    /** Host: a player pressed TACK/GYBE or GO. */
+    /** A player pressed TACK/GYBE or GO (host: it counts; guest: show it on this copy). */
     command(id, a) {
-      if (!sim || online?.role !== 'host') return;
+      if (!sim || !online || (online.role === 'guest' && id === myId())) return;
+      const b = sim.boats.find((x) => x.id === id);
+      if (!b || b.strategy !== 'user') return;
       if (a === 'go') sim.go(id);
       else if (a === 'tack') sim.tack(id);
+      else if (a === 'auto') b.autoLayline = b.go = true; // the player left: sail their boat home
     },
+    /** Pause or run this phone's copy (host's pause, the countdown, the host's phone asleep). */
     pauseOnline(on) {
       if (!online) return;
+      online.held = on;
       if (on) pause();
-      else play();
+      else if (sim && !sim.done) play();
     },
     stopOnline() {
       online = null;
+      mine = null;
+      smooth.clear();
+      document.body.classList.remove('sim-online', 'sim-online-host', 'sim-online-guest');
       $('sim-scenario').disabled = false;
       $('sim-scenario').value = store.get('simScenario', 'shifty');
       reset();
     },
+    /** Fit the chart to the course. */
+    fit,
     getSim: () => sim,
     isPlaying: () => playing,
-    /** Called when the Sim tab is shown or hidden. */
     /** Called when the Sim tab is shown or hidden. */
     setActive(on) {
       tabOn = on;
