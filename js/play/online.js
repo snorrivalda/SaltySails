@@ -353,7 +353,7 @@ export function initOnline({ store, toast, course, sim: simUi, selectTab }) {
       return;
     }
     if (!setup.coastReady) {
-      toast('Loading the coastline — try again in a moment');
+      toast('Loading the coastline and tide table — try again in a moment');
       return;
     }
     const { computers, coastReady, ...cfg } = setup; // eslint-disable-line no-unused-vars

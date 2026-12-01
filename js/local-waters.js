@@ -11,6 +11,8 @@
 // A simplified teaching model, not a forecast: heights and axes are rounded,
 // and each situation is one typical day, not every day.
 
+import { tideState } from './tides.js';
+
 const rad = (d) => (d * Math.PI) / 180;
 const deg = (r) => (r * 180) / Math.PI;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -31,6 +33,8 @@ export const AREAS = {
     bbox: { s: 64.09, n: 64.15, w: -22.08, e: -21.86 },
     spot: { lat: 64.121, lon: -21.985 },
     coast: 'reykjavik',
+    // the tidal stream: in on the flood, out on the ebb; its strength at mean springs
+    tide: { station: 'reykjavik', flood: 100, ebb: 280, springKn: 1.0 },
     channels: [
       // Fossvogsdalur opens into Fossvogur and on into Skerjafjörður
       { name: 'Fossvogur', pts: [[64.107, -21.8], [64.112, -21.86], [64.117, -21.905], [64.12, -21.945]], width: 0.3, steer: 0.65, accel: 0.2 },
@@ -48,6 +52,7 @@ export const AREAS = {
     bbox: { s: 64.15, n: 64.24, w: -21.98, e: -21.7 },
     spot: { lat: 64.203, lon: -21.86 },
     coast: 'kollafjordur',
+    tide: { station: 'reykjavik', flood: 80, ebb: 260, springKn: 0.4 },
     channels: [],
     hills: [
       { name: 'Esja (Kerhólakambur)', lat: 64.245, lon: -21.64, h: 850, r: 4 },
@@ -64,6 +69,7 @@ export const AREAS = {
     bbox: { s: 64.05, n: 64.1, w: -22.08, e: -21.94 },
     spot: { lat: 64.074, lon: -21.997 },
     coast: 'hafnarfjordur',
+    tide: { station: 'reykjavik:Hafnarfjörður', flood: 100, ebb: 280, springKn: 0.3 },
     channels: [
       // the fjord: from the inner harbour out between Hvaleyri and Álftanes
       { name: 'Hafnarfjörður', pts: [[64.064, -21.93], [64.067, -21.955], [64.071, -21.985], [64.076, -22.03], [64.08, -22.07]], width: 0.3, steer: 0.35, accel: 0.15 },
@@ -80,6 +86,8 @@ export const AREAS = {
     bbox: { s: 65.66, n: 65.8, w: -18.2, e: -18.0 },
     spot: { lat: 65.708, lon: -18.088 },
     coast: 'eyjafjordur',
+    // small tides in the north (about 1 m): only a weak stream up and down the fjord
+    tide: { station: 'siglufjordur:Akureyri', flood: 170, ebb: 350, springKn: 0.15 },
     channels: [
       // the fjord, from the valley south of Akureyri out past Hjalteyri to Hrísey
       {
@@ -102,9 +110,9 @@ export const AREAS = {
 /**
  * Typical situations in each area (true directions). `lay`: the wind to lay the
  * course to. `wind.from`/`kn`, plus the lesson wind fields (osc, trendDeg…);
- * `breeze`: a sea breeze coming in from `from`; `current`: a tidal stream
- * setting to `set`, weaker close to the shore; `inshore`: strength of the shore
- * effects (0–1).
+ * `breeze`: a sea breeze coming in from `from`; `inshore`: strength of the
+ * shore effects (0–1). The tidal stream is the area's, from the tide table at
+ * the time of the race.
  */
 export const LOCAL_SITUATIONS = [
   // ---------------------------------------------------------------- Skerjafjörður
@@ -119,7 +127,6 @@ export const LOCAL_SITUATIONS = [
     lay: 80,
     inshore: 1,
     wind: { from: 80, kn: 10, osc: { amp: 9, period: 4 } },
-    current: { set: 270, kn: 0.4, turnMin: 45 },
   },
   {
     id: 'skerja-hafgola',
@@ -127,26 +134,24 @@ export const LOCAL_SITUATIONS = [
     title: 'Hafgola: the sea breeze comes in from Faxaflói',
     intro: 'A sunny summer afternoon. It starts with a light, flukey land breeze off the city; then the sea breeze (hafgola) comes in from the west, from Faxaflói, through the mouth of Skerjafjörður, and spreads up the fjord towards Fossvogur.',
     watch: 'The white dashed line is the edge of the sea breeze. Which boats reach it first? What happens in the calm strip along it?',
-    lesson: 'The sea breeze comes in from the open sea — here the mouth of the fjord, to the west. Sail towards it: the boats that get into it first are lifted and fast while the others sit in the dying land breeze. It then blows steadier than the land breeze, and the tide flooding in under it helps you up the fjord.',
+    lesson: 'The sea breeze comes in from the open sea — here the mouth of the fjord, to the west. Sail towards it: the boats that get into it first are lifted and fast while the others sit in the dying land breeze. It then blows steadier than the land breeze. Check the tide too: on the flood the stream helps you up the fjord, on the ebb it is against you.',
     seed: 32,
     lay: 280,
     inshore: 0.8,
     wind: { from: 100, kn: 4, osc: { amp: 12, period: 4 } },
     breeze: { from: 285, kn: 11, startMin: 3, crossMin: 22 },
-    current: { set: 95, kn: 0.6, turnMin: null },
   },
   {
     id: 'skerja-sunnan',
     area: 'skerja',
     title: 'Sunnan: fresh southerly over Kársnes and Álftanes',
-    intro: 'A fresh south-south-easterly ahead of a low. It comes over the Reykjanes hills and then over Kársnes and Álftanes, so close to the south shore it is light and gusty, and out in the fjord it is strong. The ebb is running out of the fjord to the west.',
+    intro: 'A fresh south-south-easterly ahead of a low. It comes over the Reykjanes hills and then over Kársnes and Álftanes, so close to the south shore it is light and gusty, and out in the fjord it is strong. The tidal stream runs in or out of the fjord, as the tide table says for the time of the race.',
     watch: 'Compare the boats that stay close under the south shore with the ones that sail out into the fjord. Watch the stream on the left side of the course.',
-    lesson: 'In a fresh wind off the land, the wind is lighter but shiftier close under the shore and steadier and stronger further out. Here the stream is strongest in the middle of the fjord and weakest near the shores — against the tide, sail where it is weak; with it, use the strong stream.',
+    lesson: 'In a fresh wind off the land, the wind is lighter but shiftier close under the shore and steadier and stronger further out. The stream is strongest in the middle of the fjord and weakest near the shores — against the tide, sail where it is weak; with it, use the strong stream. It is strongest half way between high and low water and slack at the turn.',
     seed: 33,
     lay: 160,
     inshore: 0.9,
     wind: { from: 160, kn: 15, osc: { amp: 6, period: 6 } },
-    current: { set: 275, kn: 0.9, turnMin: null },
   },
   // ---------------------------------------------------------------- Kollafjörður
   {
@@ -296,7 +301,8 @@ export function toLocalScenario(sc, frame) {
   const out = {
     ...sc,
     wind: { ...wind, dir: rel(from) },
-    current: s.current ? { set: rel(s.current.set), kn: s.current.kn, sideKn: 0, turnMin: s.current.turnMin ?? null, shore: true } : null,
+    // the area's tidal stream: set and strength from the tide table at the time of the race
+    current: area.tide ? { tide: true, flood: rel(area.tide.flood), ebb: rel(area.tide.ebb), kn: area.tide.springKn, sideKn: 0, turnMin: null, shore: true } : null,
   };
   if (s.breeze) out.wind.breeze = { ang: rel(s.breeze.from), deg: rel(s.breeze.from), kn: s.breeze.kn, startMin: s.breeze.startMin, crossMin: s.breeze.crossMin, reach: 1.6 };
   const channels = area.channels.map((c) => ({ ...c, pts: c.pts.map(([lat, lon]) => frame.toLocal({ lat, lon })) }));
@@ -395,4 +401,65 @@ export function hillGusts(hills, { dir, kn, centre, rnd, extent }) {
     }
   }
   return puffs;
+}
+
+// ---------------------------------------------------------------------------
+// Tidal streams from the tide table
+// ---------------------------------------------------------------------------
+
+const springRates = new WeakMap();
+/**
+ * The tide's fastest rate of rise or fall at mean springs at a station (m/h):
+ * from the larger ranges in its table (the cosine curve's steepest point).
+ */
+function springRateOf(station) {
+  if (springRates.has(station)) return springRates.get(station);
+  const ev = station.events;
+  const rates = [];
+  for (let i = 0; i + 1 < ev.length; i++) {
+    const dt = ev[i + 1][0] - ev[i][0];
+    if (dt > 0) rates.push((Math.PI * Math.abs(ev[i + 1][1] - ev[i][1])) / (2 * dt) * 60);
+  }
+  rates.sort((a, b) => a - b);
+  const r = rates.length ? rates[Math.floor(rates.length * 0.85)] : 1; // a typical spring tide
+  springRates.set(station, r);
+  return r;
+}
+
+/** The tide station an area's stream follows, from buildStations() (tides.js). */
+export const tideStationOf = (areaId, stations) => stations?.find((s) => s.id === AREAS[areaId]?.tide?.station) ?? null;
+
+/**
+ * For createSim's `tide`: the tide at race time t (minutes after `start`, which is
+ * minutes since the epoch, UTC): { rate m/h (+ rising), springRate }; null
+ * outside the table.
+ */
+export function tideFor(areaId, stations, start) {
+  const st = tideStationOf(areaId, stations);
+  if (!st || !Number.isFinite(start)) return null;
+  const springRate = springRateOf(st);
+  return (t) => {
+    const s = tideState(st.events, start + t);
+    return s ? { rate: s.rate, springRate } : null;
+  };
+}
+
+/**
+ * The tide for the panel: the station, the state at `start` and the turns
+ * around it, and the stream's set and strength in the area.
+ */
+export function tideSummary(areaId, stations, start) {
+  const st = tideStationOf(areaId, stations);
+  const s = st && Number.isFinite(start) ? tideState(st.events, start) : null;
+  if (!s) return null;
+  const a = AREAS[areaId].tide;
+  const kn = (a.springKn * Math.abs(s.rate)) / springRateOf(st);
+  return {
+    station: st.name,
+    height: s.height,
+    rising: s.rising,
+    prev: s.prev, // [time, height, 'H'|'L']
+    next: s.next,
+    stream: { kn, set: s.rising ? a.flood : a.ebb, flooding: s.rising },
+  };
 }

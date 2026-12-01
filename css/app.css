@@ -932,3 +932,5 @@ body.sim-online #sim-tack { min-width: 140px; font-size: 22px; }
 /* ---------- simulator: local waters ---------- */
 .sim-local { background: var(--panel-2); border-left: 3px solid var(--accent); border-radius: 8px; padding: 6px 10px; }
 .sim-local button { margin-top: 6px; display: block; }
+.sim-tide { margin-top: 6px; }
+.sim-tide input[type='datetime-local'] { flex: 1; min-width: 0; }

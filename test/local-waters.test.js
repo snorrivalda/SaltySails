@@ -5,7 +5,13 @@ import { buildCourse, BOAT_PRESETS } from '../js/race.js';
 import { destination } from '../js/geo.js';
 import { makeCoast } from '../js/story.js';
 import { createSim, courseGeometry, SCENARIOS, RACE_FLEET } from '../js/sim.js';
-import { AREAS, LOCAL_SITUATIONS, areaAt, channelWind } from '../js/local-waters.js';
+import { AREAS, LOCAL_SITUATIONS, areaAt, channelWind, tideFor, tideSummary } from '../js/local-waters.js';
+import { buildStations, tideState } from '../js/tides.js';
+
+const STATIONS = buildStations(JSON.parse(readFileSync(new URL('../data/tides-2026.json', import.meta.url))));
+const REYKJAVIK = STATIONS.find((s) => s.id === 'reykjavik');
+/** A high water in Reykjavík in the table (minutes since the epoch), around a date. */
+const highWater = (date) => REYKJAVIK.events.find(([t, , k]) => k === 'H' && t >= Date.UTC(...date) / 60000);
 
 const FILES = { reykjavik: 'coast-reykjavik.json', kollafjordur: 'coast-kollafjordur.json', hafnarfjordur: 'coast-hafnarfjordur.json', eyjafjordur: 'coast-eyjafjordur.json' };
 const coasts = {};
@@ -14,13 +20,13 @@ const norm = (d) => ((d % 360) + 360) % 360;
 const off = (a, b) => Math.abs(((((a - b) % 360) + 540) % 360) - 180);
 
 /** A race in the situation's own place, laid as the app does ("Lay a course here"). */
-function race(id, { fleet = RACE_FLEET, spot = null } = {}) {
+function race(id, { fleet = RACE_FLEET, spot = null, start = null } = {}) {
   const sc = SCENARIOS.find((s) => s.id === id);
   const a = { ...AREAS[sc.area], ...(spot ? { spot } : {}) };
   const coast = coastOf(sc.area);
   const course = buildCourse({ type: 'training', committee: destination(a.spot, sc.local.lay + 180, 0.1), twd: sc.local.lay, legNm: 0.2, lineM: 30, laps: 2 });
   const geom = courseGeometry(course);
-  const sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS.dinghy, fleet, isLand: (u, v) => coast.isLand(geom.frame.toLatLon({ u, v })) });
+  const sim = createSim({ scenario: sc, geom, boat: BOAT_PRESETS.dinghy, fleet, isLand: (u, v) => coast.isLand(geom.frame.toLatLon({ u, v })), tide: start == null ? null : tideFor(sc.area, STATIONS, start) });
   /** The wind (true direction, kn) at a place at time t. */
   const windAt = (p, t) => {
     const q = geom.frame.toLocal(p);
@@ -111,7 +117,8 @@ test('Skerjafjörður sea breeze: land wind first, then the hafgola comes in fro
 });
 
 test('Skerjafjörður ebb: the stream is weaker close to the shore', () => {
-  const { sim, geom, coast } = race('skerja-sunnan', { fleet: ['left'] });
+  // three hours after high water: the ebb running hard
+  const { sim, geom, coast } = race('skerja-sunnan', { fleet: ['left'], start: highWater([2026, 5, 10])[0] + 180 });
   // walk south from the course to the Kársnes / Álftanes shore
   let near = null;
   for (let d = 0; d < 1.5 && !near; d += 0.01) {
@@ -130,6 +137,52 @@ test('a local situation on a course elsewhere still sails (its wind turned to th
   const course = buildCourse({ type: 'wl', committee: { lat: 64.15, lon: -22.4 }, twd: 0, legNm: 0.5, lineM: 80, laps: 1 });
   const geom = courseGeometry(course);
   const sim = createSim({ scenario: SCENARIOS.find((s) => s.id === 'eyja-innlogn'), geom, boat: BOAT_PRESETS.dinghy, fleet: RACE_FLEET });
+  sim.runToEnd();
+  assert.ok(sim.boats.every((b) => b.finishedAt > 0));
+});
+
+test('tidal stream follows the tide table: slack at high water, ebb then flood, turning on time', () => {
+  const [hw] = highWater([2026, 5, 10]);
+  const lw = REYKJAVIK.events.find(([t, , k]) => k === 'L' && t > hw)[0];
+  // a race starting at high water in Skerjafjörður, followed through the ebb
+  const { sim, geom } = race('skerja-sunnan', { fleet: ['left'], start: hw });
+  const mid = geom.frame.toLocal(AREAS.skerja.spot);
+  const at = (t) => {
+    const c = sim.currentAt(mid.u, mid.v, t);
+    return { kn: c.kn, set: norm(c.set + geom.frame.axis) };
+  };
+  assert.ok(at(0).kn < 0.05, `slack at high water: ${at(0).kn.toFixed(2)} kn`);
+  const half = (lw - hw) / 2;
+  const ebb = at(half);
+  assert.ok(ebb.kn > 0.5 && off(ebb.set, 280) < 1, `mid-ebb out of the fjord: ${ebb.kn.toFixed(2)} kn to ${ebb.set.toFixed(0)}°`);
+  assert.ok(at(lw - hw).kn < 0.05, 'slack at low water');
+  const flood = at(lw - hw + 120);
+  assert.ok(flood.kn > 0.3 && off(flood.set, 100) < 1, `then the flood into the fjord: ${flood.kn.toFixed(2)} kn to ${flood.set.toFixed(0)}°`);
+  // stronger at springs than at neaps: the strongest ebb of each tide over a fortnight
+  const peaks = [];
+  for (let d = 0; d < 15; d++) {
+    const [h] = highWater([2026, 5, 10 + d]);
+    const s = race('skerja-sunnan', { fleet: ['left'], start: h + 180 });
+    peaks.push(s.sim.currentAt(mid.u, mid.v, 0).kn);
+  }
+  assert.ok(Math.max(...peaks) > 1.6 * Math.min(...peaks), `springs ${Math.max(...peaks).toFixed(2)} vs neaps ${Math.min(...peaks).toFixed(2)} kn`);
+  // the stream the panel shows is the same
+  const now = race('skerja-sunnan', { fleet: ['left'], start: hw + 180 });
+  assert.ok(Math.abs(now.sim.tideNow().kn - tideSummary('skerja', STATIONS, hw + 180).stream.kn) < 1e-9);
+});
+
+test('tide for each area: its own station; Akureyri has small tides and a weak stream', () => {
+  const start = Date.UTC(2026, 6, 1, 12) / 60000;
+  const names = Object.fromEntries(Object.keys(AREAS).map((a) => [a, tideSummary(a, STATIONS, start).station]));
+  assert.deepEqual(names, { skerja: 'Reykjavík', kolla: 'Reykjavík', hafnar: 'Hafnarfjörður', eyja: 'Akureyri' });
+  const ak = STATIONS.find((s) => s.name === 'Akureyri');
+  let maxAk = 0;
+  for (let t = start; t < start + 1440 * 15; t += 30) maxAk = Math.max(maxAk, tideSummary('eyja', STATIONS, t).stream.kn);
+  assert.ok(maxAk < 0.25, `Eyjafjörður stream at most ${maxAk.toFixed(2)} kn`);
+  assert.ok(tideState(ak.events, start).height < 2, 'Akureyri tide heights are about 1 m');
+  // outside the table (another year): no stream, and the race still sails
+  const { sim } = race('skerja-sunnan', { fleet: ['left', 'current'], start: Date.UTC(2031, 0, 1) / 60000 });
+  assert.equal(sim.currentAt(0, 0, 0).kn, 0);
   sim.runToEnd();
   assert.ok(sim.boats.every((b) => b.finishedAt > 0));
 });

@@ -383,7 +383,7 @@ export const CURRENT_PRESETS = {
   right: { set: 270, label: 'Across, from the right' },
 };
 
-export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true, current = null, you = null, others = null, isLand: landFn = null, inshore = 0 }) {
+export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true, current = null, you = null, others = null, isLand: landFn = null, inshore = 0, tide = null }) {
   // Local waters: the situation turned to this course, and the area's fjords and hills.
   let base = scenario;
   let feats = null;
@@ -580,17 +580,35 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     return { dir, kn: Math.max(0, kn) };
   }
 
+  /**
+   * A tidal stream that follows the tide table: `tide(t)` gives the tide's rate of
+   * rise (m/h, + = rising) at race time t and the rate at mean springs. The stream
+   * floods in while the tide rises and ebbs out while it falls, as strong as the
+   * tide changes: slack at high and low water, strongest half way.
+   */
+  function tidalStream(c, t) {
+    const s = tide?.(t);
+    if (!s || !s.springRate) return null;
+    return { set: s.rate >= 0 ? c.flood : c.ebb, kn: (c.kn * Math.abs(s.rate)) / s.springRate };
+  }
+
   function currentAt(u, v, t) {
     const c = sc.current;
     if (!c || !(c.kn || c.sideKn)) return { set: 0, kn: 0 };
-    let k = Math.max(0, c.kn + (c.sideKn || 0) * clamp(v / W, -1.5, 1.5));
+    let set = c.set;
+    let k;
+    if (c.tide) {
+      const s = tidalStream(c, t);
+      if (!s) return { set: 0, kn: 0 }; // no tide table for this time
+      ({ set, kn: k } = s);
+    } else k = Math.max(0, c.kn + (c.sideKn || 0) * clamp(v / W, -1.5, 1.5));
     if (c.turnMin != null) k *= clamp((c.turnMin - t) / 8, -1, 1); // slack, then the other way
     if (c.shore && land) {
       // a tidal stream runs weaker close to the shore
       const sh = land.shore(u, v);
       if (sh) k *= clamp(0.25 + sh.d / 0.15, 0.25, 1);
     }
-    return { set: c.set, kn: k };
+    return { set, kn: k };
   }
 
   const sim = {
@@ -615,6 +633,8 @@ export function createSim({ scenario, geom, boat, fleet, shadow: shadowOn = true
     },
     windAt,
     currentAt,
+    /** The tidal stream now (set relative to the course, kn), when it follows the tide table. */
+    tideNow: () => (sc.current?.tide ? tidalStream(sc.current, sim.t) : null),
     inshore: ins,
     hasLand: !!land?.any,
     isLand: (u, v) => !!isLand && isLand(u, v),

@@ -167,6 +167,8 @@ export function cleanSetup(m, { strategies, boats, scenarios }) {
       others: data(c.others),
       inshore: Math.max(0, Math.min(1, num(c.inshore))),
       speed: [1, 2, 3, 5].includes(c.speed) ? c.speed : 1,
+      // local waters: the race's time, for the tidal stream (minutes since 1970, UTC)
+      tideStart: Number.isFinite(c.tideStart) ? c.tideStart : null,
       fleet,
     },
   };

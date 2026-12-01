@@ -5,7 +5,8 @@ import { createSim, courseGeometry, SCENARIOS, STRATEGIES, RACE_FLEET, recoverSe
 import { BOAT_PRESETS } from './race.js';
 import { createFlowLayer } from './flow-layer.js';
 import { makeCoast, REGIONS } from './story.js';
-import { AREAS, areaAt } from './local-waters.js';
+import { AREAS, areaAt, tideFor, tideSummary } from './local-waters.js';
+import { buildStations } from './tides.js';
 import { destination } from './geo.js';
 
 // Coastlines we have (the Stories' regions), most detailed first: boats in the
@@ -200,6 +201,42 @@ export function initSim({ map, store, toast, race, stories }) {
     return sc;
   }
 
+  // ---- local waters: the tidal stream from the tide table, at the time of the race
+  let tideStations = null; // loaded once (data/tides-2026.json)
+  let tideLoading = false;
+  function loadTides() {
+    if (tideStations || tideLoading) return;
+    tideLoading = true;
+    fetch(new URL('../data/tides-2026.json', import.meta.url))
+      .then((r) => r.json())
+      .then((j) => {
+        tideStations = buildStations(j);
+        if (!playing || online?.role === 'guest') reset();
+      })
+      .catch(() => {})
+      .finally(() => (tideLoading = false));
+  }
+  /** The race's start time (minutes since the epoch, UTC = Icelandic time): chosen, or now. */
+  function raceStart() {
+    if (online?.cfg) return online.cfg.tideStart;
+    const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)$/.exec(store.get('simTideTime', '') || '');
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) / 60000 : Math.floor(Date.now() / 60000);
+  }
+  const hhmm = (min) => new Date(min * 60000).toISOString().slice(11, 16);
+  const forInput = (min) => new Date(min * 60000).toISOString().slice(0, 16);
+  const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+  const compass = (d) => COMPASS[Math.round((((d % 360) + 360) % 360) / 22.5) % 16];
+  /** The tide at the start of the race, for the panel. */
+  function tideLine(sc) {
+    if (!tideStations) return 'Loading the tide table…';
+    const start = raceStart();
+    const t = tideSummary(sc.area, tideStations, start);
+    if (!t) return 'The tide table covers 2026 only: no tidal stream at this time.';
+    const ev = ([time, h, k]) => `${k === 'H' ? 'high' : 'low'} water ${hhmm(time)} (${h.toFixed(1)} m)`;
+    const st = t.stream.kn < 0.05 ? 'slack water — the stream is turning' : `${t.stream.flooding ? 'flooding in' : 'ebbing out'}, ${t.stream.kn.toFixed(1)} kn towards ${compass(t.stream.set)} in the open water, less by the shore`;
+    return `${esc(t.station)} ${hhmm(start)}: ${t.rising ? 'rising' : 'falling'}, ${t.height.toFixed(1)} m — ${ev(t.prev)}, ${ev(t.next)}. Stream: ${st}.`;
+  }
+
   /** Local waters: where it is, and a button to lay a course there for this wind. */
   function localNote(sc) {
     if (!sc.local) return '';
@@ -211,9 +248,21 @@ export function initSim({ map, store, toast, race, stories }) {
       here
         ? 'your course is here: the coast, the fjords and the hills shape the wind.'
         : 'your course is somewhere else, so you only get this wind, not the place. Lay a course here to sail it with the shore, the fjords and the hills.'
-    } <button type="button" class="sim-lay-local">${here ? 'Lay the course again, to this wind' : `Lay a course in ${esc(a.short)}`}</button></p>`;
+    } <button type="button" class="sim-lay-local">${here ? 'Lay the course again, to this wind' : `Lay a course in ${esc(a.short)}`}</button></p>
+    <div class="sim-tide"><label>Race time <small class="muted">(Icelandic time)</small>
+      <span class="row"><input type="datetime-local" id="sim-tide-when" value="${forInput(raceStart())}" ${online ? 'disabled' : ''}><button type="button" id="sim-tide-now" ${online ? 'disabled' : ''}>Now</button></span></label>
+      <p class="small" id="sim-tide-info">${tideLine(sc)}</p></div>`;
   }
+  $('sim-intro').addEventListener('change', (e) => {
+    if (e.target.id !== 'sim-tide-when') return;
+    store.set('simTideTime', e.target.value);
+    changed();
+  });
   $('sim-intro').addEventListener('click', (e) => {
+    if (e.target.id === 'sim-tide-now') {
+      store.set('simTideTime', '');
+      return changed();
+    }
     if (!e.target.closest('.sim-lay-local')) return;
     if (online) return toast('Online race on: the course is the host’s');
     const sc = SCENARIOS.find((s) => s.id === $('sim-scenario').value);
@@ -471,9 +520,15 @@ export function initSim({ map, store, toast, race, stories }) {
         toast(`Mark ${close.map((m) => m.name).join(', ')} is very close to land — boats may cut over the shore rounding it. Move the course out a little (drag ✥).`);
       }
     }
+    // local waters: the tidal stream from the tide table at the race's time
+    let tide = null;
+    if (sc.local) {
+      loadTides();
+      tide = tideStations ? tideFor(sc.area, tideStations, raceStart()) : null;
+    }
     sim = cfg
-      ? createSim({ scenario: sc, geom, boat: BOAT_PRESETS[cfg.boat] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: cfg.shadow, current: cfg.current, others: cfg.others, isLand, inshore: cfg.inshore })
-      : createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked, current: addedCurrent(), you: yourBoat(), others: othersSettings(), isLand, inshore: inshoreFor(geom, coast) });
+      ? createSim({ scenario: sc, geom, boat: BOAT_PRESETS[cfg.boat] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: cfg.shadow, current: cfg.current, others: cfg.others, isLand, inshore: cfg.inshore, tide })
+      : createSim({ scenario: sc, geom, boat: BOAT_PRESETS[$('sim-boat').value] ?? BOAT_PRESETS.dinghy, fleet: f, shadow: $('sim-shadow').checked, current: addedCurrent(), you: yourBoat(), others: othersSettings(), isLand, inshore: inshoreFor(geom, coast), tide });
     if (sc.local)
       $('sim-inshore-note').textContent = `${AREAS[sc.area].short}: the shore effects are this place's own (${Math.round(sc.local.inshore * 100)}%) — the Inshore setting is for the lessons.`;
     buildView();
@@ -888,7 +943,8 @@ export function initSim({ map, store, toast, race, stories }) {
         others: othersSettings(),
         inshore: g ? inshoreFor(g, coast) : 0,
         computers: fleet().filter((x) => x !== 'user'),
-        coastReady: !g || !!coast || !COAST_ORDER.some((r) => coasts.get(r) === null),
+        tideStart: sc.local ? raceStart() : null,
+        coastReady: (!g || !!coast || !COAST_ORDER.some((r) => coasts.get(r) === null)) && (!sc.local || !!tideStations || (loadTides(), false)),
       };
     },
     /**
